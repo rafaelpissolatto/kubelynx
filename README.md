@@ -66,7 +66,7 @@ Requirements: Go 1.26, Node.js with npm, Docker, [kind](https://kind.sigs.k8s.io
 
    ```sh
    go run ./cmd/kubelynx -prometheus-url http://localhost:9090
-   # or, without the port-forward, once `make trust-ca-wsl` has run:
+   # or, without the port-forward, once `make trust-ca-wsl` (or `trust-ca-macos`) has run:
    go run ./cmd/kubelynx -prometheus-url https://prometheus.localhost
    ```
 
@@ -84,6 +84,7 @@ Other make targets:
 | `make test` | Checks that Beyla flow metrics and Istio's waypoint and ztunnel metrics (with mTLS) are reaching Prometheus, and that the HTTPS gateway serves every route with a cert from the local CA |
 | `make deploy-gateway` | Installs NGINX Gateway Fabric, the `*.localhost` Gateway (HTTPS + HTTP redirect) and the routes |
 | `make certs` | Creates the local CA and the `*.localhost` server cert in `dev/gateway/certs/` (kept if already there) |
+| `make trust-ca-macos` | Trusts the local CA for SSL in your macOS login keychain (Safari, Chrome, Edge, macOS curl, Go). Asks for your password |
 | `make trust-ca-windows` | Trusts the local CA in your Windows user's root store (Edge, Chrome, Firefox on Windows) |
 | `make trust-ca-wsl` | Trusts the local CA in WSL's system store (curl, Go, …) and, if `certutil` is installed, in Linux Chrome's NSS store. Asks for sudo |
 | `make deploy-istio` | Installs the Gateway API CRDs, Istio ambient (istiod, CNI, ztunnel) and the PodMonitor that scrapes it |
@@ -132,11 +133,14 @@ To fix a running VM right away, run `colima ssh -- sudo sysctl -w fs.inotify.max
 | https://demo.localhost | The plain demo backend (only Beyla sees it) |
 | https://mesh.localhost | The meshed demo backend (also an edge into the mesh for the Istio source) |
 
-`*.localhost` resolves to 127.0.0.1, so there's nothing to add to `/etc/hosts`. kind maps host ports 80 and 443 to the gateway's NodePorts (30080/30443). On WSL, Windows reaches them through WSL's localhost forwarding.
+`*.localhost` resolves to 127.0.0.1, so there's nothing to add to `/etc/hosts`. kind maps host ports 80 and 443 to the gateway's NodePorts (30080/30443). On WSL, Windows reaches them through WSL's localhost forwarding; on macOS, Colima and Docker Desktop forward them to the Mac.
+
+On macOS, `*.localhost` names are resolved by the browsers and curl themselves; the system resolver only knows `localhost`. If another tool can't resolve `prometheus.localhost`, add `127.0.0.1 prometheus.localhost` (and the other names) to `/etc/hosts`. Firefox uses its own certificate store: if it rejects the cert after `make trust-ca-macos`, set `security.enterprise_roots.enabled` to `true` in `about:config` so it also reads the keychain.
 
 The certificate comes from a local CA that `make certs` creates in `dev/gateway/certs/`. That folder is gitignored and kept across `make clean`, so you only trust the CA once. The CA is limited to `localhost` names and `127.0.0.1` (an X.509 name constraint), so trusting it can't vouch for any other site:
 
 ```sh
+make trust-ca-macos     # macOS: login keychain, SSL only (asks for your password)
 make trust-ca-windows   # Windows browsers (shows a confirmation dialog)
 make trust-ca-wsl       # WSL: curl, Go, Python; Linux Chrome too if certutil (libnss3-tools) is installed
 ```

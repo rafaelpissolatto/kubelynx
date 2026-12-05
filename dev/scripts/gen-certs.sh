@@ -9,7 +9,8 @@
 #             you already trust, e.g. the OpenObserve lab's gateway/certs, to
 #             skip trusting a second one.
 #
-# Trust $CA_DIR/ca.crt once (`make trust-ca-windows`, `make trust-ca-wsl`)
+# Trust $CA_DIR/ca.crt once (`make trust-ca-macos`, `make trust-ca-windows`,
+# `make trust-ca-wsl`)
 # and every certificate issued here shows as valid in the browser.
 set -euo pipefail
 
@@ -67,7 +68,9 @@ cd "$DIR"
 echo "Issuing server certificate for: $HOSTNAMES"
 openssl req -newkey rsa:2048 -nodes -keyout tls.key -out tls.csr \
   -subj "/CN=kubelynx.localhost" 2>/dev/null
-# 825 days is the longest validity Apple platforms accept for TLS server certs.
+# 825 days is the longest validity Apple platforms accept for TLS server certs
+# from a user-trusted CA; SAN, serverAuth EKU, RSA >= 2048 and SHA-2 are
+# required there too.
 # -CAserial in $DIR so a shared CA_DIR isn't written to.
 openssl x509 -req -in tls.csr -CA "$CA_CRT" -CAkey "$CA_KEY" \
   -CAserial ca.srl -CAcreateserial \
