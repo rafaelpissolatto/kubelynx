@@ -42,7 +42,7 @@ CA_DIR ?= $(CERT_DIR)
 CA_NAME = kubelynx-dev-local-ca
 HTTPS_SUFFIX = $(if $(filter 443,$(GATEWAY_HTTPS_PORT)),,:$(GATEWAY_HTTPS_PORT))
 
-.PHONY: cluster deploy-prometheus deploy-beyla demo-traffic setup test \
+.PHONY: preflight cluster deploy-prometheus deploy-beyla demo-traffic setup test \
         deploy-gateway-api deploy-istio demo-mesh istio-charts \
         certs deploy-gateway trust-ca-windows trust-ca-wsl \
         port-prometheus logs-beyla clean all \
@@ -53,7 +53,12 @@ HTTPS_SUFFIX = $(if $(filter 443,$(GATEWAY_HTTPS_PORT)),,:$(GATEWAY_HTTPS_PORT))
 all: setup
 
 # --- Cluster ---
-cluster:
+# Checks the Docker host has the memory and inotify limits the lab needs
+# (see dev/scripts/preflight.sh). SKIP_PREFLIGHT=1 skips it.
+preflight:
+	./dev/scripts/preflight.sh
+
+cluster: preflight
 	@if kind get clusters 2>/dev/null | grep -q "^$(CLUSTER_NAME)$$"; then \
 		echo "Cluster '$(CLUSTER_NAME)' already exists, skipping creation."; \
 	else \
