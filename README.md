@@ -46,7 +46,7 @@ You run Beyla yourself. To keep its flow metrics from growing a new Prometheus s
 
 ## Development
 
-Requirements: Go 1.26, Node.js with npm, Docker, [kind](https://kind.sigs.k8s.io/), kubectl and Helm.
+Requirements: Go 1.26, Node.js with npm, Docker, [kind](https://kind.sigs.k8s.io/), kubectl and Helm. The Docker host needs at least 8 GiB of memory (4+ CPUs recommended) and raised inotify limits. `make setup` checks both first (`make preflight`). On macOS, see [macOS / Colima](#macos--colima).
 
 1. Spin up the dev cluster (kind, Prometheus, Beyla, Istio in ambient mode and demo traffic):
 
@@ -80,6 +80,7 @@ Other make targets:
 
 | Target | What it does |
 | --- | --- |
+| `make preflight` | Checks the Docker host's memory, CPUs and inotify limits; runs before `make cluster`. `SKIP_PREFLIGHT=1` skips it |
 | `make test` | Checks that Beyla flow metrics and Istio's waypoint and ztunnel metrics (with mTLS) are reaching Prometheus, and that the HTTPS gateway serves every route with a cert from the local CA |
 | `make deploy-gateway` | Installs NGINX Gateway Fabric, the `*.localhost` Gateway (HTTPS + HTTP redirect) and the routes |
 | `make certs` | Creates the local CA and the `*.localhost` server cert in `dev/gateway/certs/` (kept if already there) |
@@ -94,6 +95,31 @@ Other make targets:
 | `make lint-chart` | Runs `helm lint` on the chart |
 | `make logs-beyla` | Tails the Beyla logs |
 | `make clean` | Deletes the kind cluster |
+
+### macOS / Colima
+
+On macOS, kind's nodes run inside the Docker VM, and they share its kernel with everything else in the lab. Colima's defaults (2 CPUs, 2 GiB, `fs.inotify.max_user_instances = 128`) are too small for this. Without the changes below, `make setup` fails partway through:
+
+- **Out of memory:** the API server stops answering (`TLS handshake timeout`, `http2: client connection lost`), so `kubectl wait` on the mesh waypoint times out.
+- **Too few inotify instances:** one ztunnel pod crash-loops with `failed to create root cert watcher: Too many open files (os error 24)`.
+
+Resize the VM (this keeps its disk and images), then recreate the cluster:
+
+```sh
+colima stop
+colima start --cpu 6 --memory 12
+make clean setup
+```
+
+Raise the inotify limits, and keep them across `colima delete`, by adding a provision step to `~/.colima/default/colima.yaml` and restarting Colima:
+
+```yaml
+provision:
+  - mode: system
+    script: sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
+```
+
+To fix a running VM right away, run `colima ssh -- sudo sysctl -w fs.inotify.max_user_instances=8192`, then delete the crash-looping ztunnel pod. On Docker Desktop, set the memory under Settings → Resources. WSL's defaults are already large enough.
 
 ### Local HTTPS
 
