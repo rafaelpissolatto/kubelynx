@@ -44,7 +44,7 @@ HTTPS_SUFFIX = $(if $(filter 443,$(GATEWAY_HTTPS_PORT)),,:$(GATEWAY_HTTPS_PORT))
 
 .PHONY: preflight cluster deploy-prometheus deploy-beyla demo-traffic setup test \
         deploy-gateway-api deploy-istio demo-mesh istio-charts \
-        certs deploy-gateway trust-ca-windows trust-ca-wsl \
+        certs deploy-gateway trust-ca-windows trust-ca-wsl trust-ca-macos \
         port-prometheus logs-beyla clean all \
         image kind-load deploy-kubelynx port-kubelynx lint-chart \
         scan scan-tools scan-suppressions scan-govulncheck scan-deps scan-gosec \
@@ -181,6 +181,16 @@ trust-ca-wsl: certs
 		echo "certutil not found: skipped Linux browsers' NSS store (sudo apt install libnss3-tools)."; \
 	fi
 
+# Adds the CA to your login keychain, trusted for SSL only, so Safari,
+# Chrome, Edge, macOS curl and Go accept the gateway cert. No sudo: macOS
+# asks for your password to change the trust settings. Undo: security
+# remove-trusted-cert $(CERT_DIR)/ca.crt && security delete-certificate -c
+# "KubeLynx dev local CA" $$HOME/Library/Keychains/login.keychain-db.
+trust-ca-macos: certs
+	security add-trusted-cert -r trustRoot -p ssl \
+		-k $$HOME/Library/Keychains/login.keychain-db $(CERT_DIR)/ca.crt
+	@echo "Trusted \"KubeLynx dev local CA\" for SSL in your login keychain."
+
 # --- Full setup ---
 setup: cluster deploy-prometheus deploy-beyla demo-traffic deploy-istio demo-mesh deploy-gateway
 	@echo ""
@@ -188,7 +198,7 @@ setup: cluster deploy-prometheus deploy-beyla demo-traffic deploy-istio demo-mes
 	@echo "Prometheus: https://prometheus.localhost$(HTTPS_SUFFIX)  (or make port-prometheus)"
 	@echo "KubeLynx:   https://kubelynx.localhost$(HTTPS_SUFFIX)  after make deploy-kubelynx"
 	@echo "Demo:       https://demo.localhost$(HTTPS_SUFFIX) (plain, Beyla only), https://mesh.localhost$(HTTPS_SUFFIX) (Istio ambient + waypoint)"
-	@echo "Trust CA:   make trust-ca-windows (Windows browsers), make trust-ca-wsl (WSL)"
+	@echo "Trust CA:   make trust-ca-macos (macOS), make trust-ca-windows (Windows browsers), make trust-ca-wsl (WSL)"
 	@echo "Validate:   make test"
 
 # --- KubeLynx (single image + Helm chart) ---
