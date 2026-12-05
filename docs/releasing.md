@@ -10,7 +10,7 @@ A release is a git tag `vX.Y.Z`. Tags are created automatically on merge to `mai
 
 The `image` job builds and scans the linux/amd64 image with Trivy **before** pushing anything. A HIGH/CRITICAL vulnerability with a fix available fails the job, so nothing is pushed and neither the chart nor the GitHub Release is published. After the push it scans the linux/arm64 image by digest. The pushed image also carries an SBOM and build provenance attestation. See [security-scanning.md](security-scanning.md).
 
-The chart's `version` and `appVersion` come from the tag when it's packaged. The values in `charts/kubelynx/Chart.yaml` are placeholders, so don't bump them.
+The chart's `version` and `appVersion` come from the tag when it's packaged. The values in `charts/kubelynx/Chart.yaml` are placeholders (`0.0.0-dev`), so don't bump them. An unstamped chart refuses to render without `image.tag`, so a checkout can't silently run an older, incompatible image.
 
 ## Automatic releases
 

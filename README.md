@@ -163,10 +163,11 @@ helm install kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X
 kubectl port-forward -n kubelynx svc/kubelynx 8080:80   # then open http://localhost:8080
 ```
 
-To see every setting a version supports, run `helm show values oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X.Y.Z`. To install from a checkout instead, for example to try unreleased changes, point Helm at the local chart. It uses the image matching the chart's `appVersion`, so set `image.tag` if that version isn't published:
+To see every setting a version supports, run `helm show values oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X.Y.Z`. To install from a checkout instead, point Helm at the local chart. A checkout's chart is unreleased (`appVersion` `0.0.0-dev`), so it has no image of its own and won't render until you set `image.tag`. In the dev cluster, `make deploy-kubelynx` builds the local code and sets it for you. Elsewhere, pass a published version, and make sure that image accepts every flag the checked-out chart passes:
 
 ```sh
 helm install kubelynx ./charts/kubelynx -n kubelynx --create-namespace \
+  --set image.tag=X.Y.Z \
   --set prometheus.url=http://prometheus-operated.monitoring.svc:9090
 ```
 

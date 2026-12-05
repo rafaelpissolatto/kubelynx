@@ -65,3 +65,18 @@ would leave the built-in defaults in place.
 {{- define "kubelynx.protocolPortsJSON" -}}
 {{- include "kubelynx.portsJSON" (list .Values.protocol.ports (list "http" "grpc") "protocol.ports") }}
 {{- end }}
+
+{{/*
+Container image. image.tag defaults to the chart's appVersion, which a
+release stamps to match its own image. An unreleased chart (a checkout,
+appVersion 0.0.0-dev) has no image of its own: defaulting would need a
+published image that doesn't exist, and any older one may not know the
+flags this chart passes, so require an explicit tag instead.
+*/}}
+{{- define "kubelynx.image" -}}
+{{- $tag := .Values.image.tag | toString -}}
+{{- if and (not $tag) (eq .Chart.AppVersion "0.0.0-dev") -}}
+{{- fail "this chart comes from a source checkout (appVersion 0.0.0-dev) and has no published image of its own. Set image.tag: `make deploy-kubelynx` builds and deploys the local code as kubelynx:dev; to run a release, install its chart instead: helm install kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X.Y.Z" -}}
+{{- end -}}
+{{- printf "%s:%s" .Values.image.repository ($tag | default .Chart.AppVersion) -}}
+{{- end }}

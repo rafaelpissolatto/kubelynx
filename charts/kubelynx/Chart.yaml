@@ -3,9 +3,11 @@ name: kubelynx
 description: A lightweight visualization UI that renders in-cluster Kubernetes network traffic from the eBPF network telemetry Grafana Beyla already exports to Prometheus.
 type: application
 # Release builds stamp both from the git tag (helm package --version/--app-version);
-# these are development placeholders.
-version: 0.1.0
-appVersion: "0.1.0"
+# these are development placeholders. 0.0.0-dev is never published, so the
+# chart refuses to render from a checkout unless image.tag is set (see
+# kubelynx.image in templates/_helpers.tpl).
+version: 0.0.0-dev
+appVersion: "0.0.0-dev"
 home: https://github.com/rafaelpissolatto/kubelynx
 sources:
   - https://github.com/rafaelpissolatto/kubelynx
