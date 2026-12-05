@@ -1,6 +1,8 @@
 image:
   repository: ghcr.io/rafaelpissolatto/kubelynx
-  # Defaults to the chart's appVersion.
+  # Defaults to the chart's appVersion, i.e. the image released with this
+  # chart. Required when installing from a source checkout, whose chart is
+  # unreleased (appVersion 0.0.0-dev).
   tag: ""
   pullPolicy: IfNotPresent
 

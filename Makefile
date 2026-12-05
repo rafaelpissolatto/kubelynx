@@ -220,7 +220,8 @@ port-kubelynx:
 	kubectl port-forward -n $(KUBELYNX_NAMESPACE) svc/kubelynx 8080:80
 
 lint-chart:
-	helm lint charts/kubelynx
+	@# A checkout's chart needs image.tag (see kubelynx.image); any tag lints.
+	helm lint charts/kubelynx --set image.tag=lint
 	./dev/scripts/check-chart.sh
 
 # --- Security scanning (docs/security-scanning.md) ---

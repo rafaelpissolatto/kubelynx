@@ -3,7 +3,8 @@
 # itself: exactly one Deployment and one Service, no RBAC, no Kubernetes API
 # token, and the Prometheus bearer token / Basic-auth password wired as
 # rotatable file mounts that can't both be configured, plus the optional
-# port-file ConfigMaps (absent by default, directory-mounted when set).
+# port-file ConfigMaps (absent by default, directory-mounted when set), and
+# that a checkout's unreleased chart never defaults to a published image.
 # Needs only `helm` — no cluster. Run from the repo root (or set CHART).
 set -euo pipefail
 
@@ -15,8 +16,11 @@ fail() {
   FAILED=true
 }
 
+# A checkout's chart (appVersion 0.0.0-dev) needs image.tag to render at all.
+# Every other check sets one, so a render that must fail fails for the reason
+# it's testing, not for the missing tag.
 render() {
-  helm template kubelynx "$CHART" "$@"
+  helm template kubelynx "$CHART" --set image.tag=check "$@"
 }
 
 # helm's own error goes to stderr, right above the FAIL line.
@@ -225,7 +229,29 @@ if ! render --set flowSeriesBudget=0 | grep -q -- '- --flow-series-budget=0$'; t
   fail "flowSeriesBudget=0 (check off) must render --flow-series-budget=0"
 fi
 
+# Image: an unreleased chart must not fall back to a published image, which
+# may not know the flags this chart passes (#109); a released one must.
+if ! grep -q 'image: "ghcr.io/rafaelpissolatto/kubelynx:check"' <<<"$MANIFESTS"; then
+  fail "image.tag must set the image tag"
+fi
+if [[ "$(helm show chart "$CHART" | sed -n 's/^appVersion: *//p' | tr -d '"')" != "0.0.0-dev" ]]; then
+  fail "Chart.yaml appVersion must be the 0.0.0-dev placeholder; releases stamp the real one"
+fi
+if NO_TAG=$(helm template kubelynx "$CHART" 2>&1); then
+  fail "unreleased chart (appVersion 0.0.0-dev) rendered without image.tag"
+elif ! grep -q 'make deploy-kubelynx' <<<"$NO_TAG"; then
+  fail "missing-image.tag error must point to make deploy-kubelynx, got: $NO_TAG"
+fi
+STAMPED_DIR=$(mktemp -d)
+trap 'rm -rf "$STAMPED_DIR"' EXIT
+helm package "$CHART" --version 9.8.7 --app-version 9.8.7 --destination "$STAMPED_DIR" >/dev/null
+if ! STAMPED=$(helm template kubelynx "$STAMPED_DIR/kubelynx-9.8.7.tgz"); then
+  fail "a released chart (helm package --app-version) must render without image.tag"
+elif ! grep -q 'image: "ghcr.io/rafaelpissolatto/kubelynx:9.8.7"' <<<"$STAMPED"; then
+  fail "a released chart must default to its own image, ghcr.io/rafaelpissolatto/kubelynx:9.8.7"
+fi
+
 if [[ "$FAILED" == "true" ]]; then
   exit 1
 fi
-echo "PASS: chart renders one Deployment + one Service, no RBAC, and wires bearer/basic auth, the refresh interval, the namespace warn threshold and the flow series budget correctly."
+echo "PASS: chart renders one Deployment + one Service, no RBAC, and wires bearer/basic auth, the refresh interval, the namespace warn threshold and the flow series budget correctly, and only defaults the image tag on a released chart."
