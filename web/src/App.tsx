@@ -78,6 +78,7 @@ import {
   positionScopeKey,
   type NodePositionMap,
 } from './lib/nodePositions'
+import { keepDraggedPositions } from './lib/dragRefresh'
 import type { EdgeRoute } from './lib/edgeRoute'
 import {
   EdgeDisplayContext,
@@ -175,13 +176,16 @@ async function loadTopology(
   source: SourceFilter,
   bandArrangement: BandArrangement,
   canvas: Size,
-  memory: LayoutMemory,
+  memoryRef: { readonly current: LayoutMemory },
 ) {
   const graph = await fetchTopology(namespace, protocol, source)
   // The shape on screen is preferred, so a refresh keeps the arrangement
   // (and with it the scope its positions are saved under) unless it has
   // become clearly worse for the canvas.
-  const plan = await planLayout(graph, bandArrangement, canvas, memory.shapeKey)
+  const plan = await planLayout(graph, bandArrangement, canvas, memoryRef.current.shapeKey)
+  // Read only now, so a drag dropped while this was in flight is laid out
+  // where it was dropped rather than overwritten (issue #72).
+  const memory = memoryRef.current
   const scope = positionScopeKey(namespace, plan.arrangementKey)
   // The in-memory copy is current for the scope already on screen (it has
   // the latest drags); any other scope is read from storage.
@@ -447,7 +451,7 @@ function App() {
     // canvas has changed enough to make another one clearly better.
     layoutMemoryRef.current = { ...EMPTY_LAYOUT_MEMORY, shapeKey: loadBandShape(namespaceParam) }
 
-    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef.current)
+    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef)
       .then(({ memory, ...result }) => {
         if (cancelled) return
         layoutMemoryRef.current = memory
@@ -471,12 +475,16 @@ function App() {
   // (or namespace/protocol/band-arrangement-change-triggered) load.
   const refreshInBackground = useCallback(
     (cancelledRef: { current: boolean }) => {
-      loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef.current)
+      loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef)
         .then(({ memory, ...result }) => {
           if (cancelledRef.current) return
           layoutMemoryRef.current = memory
           saveLayoutMemory(namespaceParam, memory)
-          setState({ status: 'ready', ...result })
+          setState((prev) => ({
+            status: 'ready',
+            ...result,
+            nodes: prev.status === 'ready' ? keepDraggedPositions(prev.nodes, result.nodes) : result.nodes,
+          }))
         })
         .catch((err: unknown) => {
           console.error('background topology refresh failed', err)
