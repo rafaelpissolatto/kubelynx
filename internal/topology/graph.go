@@ -60,6 +60,27 @@ type Flow struct {
 	// 0 and 1. Set only when Security is SecurityMixed; 0 (omitted)
 	// otherwise.
 	MTLSRatio float64 `json:"mtlsRatio,omitempty"`
+	// ErrorRate is errors per second. A pointer so a healthy edge sends 0
+	// while TCP and Beyla edges, which have no response codes, omit it.
+	ErrorRate *float64 `json:"errorRate,omitempty"`
+	// Outcomes is the rate per Outcome* class; nil exactly when ErrorRate is.
+	Outcomes map[string]float64 `json:"outcomes,omitempty"`
+}
+
+// Flow.Outcomes keys: classes rather than raw codes keep the payload small.
+const (
+	Outcome1xx        = "1xx"
+	Outcome2xx        = "2xx"
+	Outcome3xx        = "3xx"
+	Outcome4xx        = "4xx"
+	Outcome5xx        = "5xx"
+	OutcomeGRPCError  = "grpc_error"
+	OutcomeNoResponse = "no_response"
+)
+
+// isErrorOutcome reports whether an outcome class counts toward Flow.ErrorRate.
+func isErrorOutcome(class string) bool {
+	return class == Outcome5xx || class == OutcomeGRPCError || class == OutcomeNoResponse
 }
 
 // Flow.Security values (ADR 0002, issue #90).

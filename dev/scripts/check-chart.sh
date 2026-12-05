@@ -207,7 +207,9 @@ fi
 # Values the chart must reject at render time rather than crash-loop on.
 for bad in 'prometheus.url=' 'refreshInterval=abc' 'refreshInterval=30' \
   'namespaceWarnThreshold=-1' 'namespaceWarnThreshold=abc' 'namespaceWarnThreshold=1.5' \
-  'flowSeriesBudget=-1' 'flowSeriesBudget=abc' 'flowSeriesBudget=1.5'; do
+  'flowSeriesBudget=-1' 'flowSeriesBudget=abc' 'flowSeriesBudget=1.5' \
+  'errorWarnPercent=0' 'errorWarnPercent=-1' 'errorWarnPercent=abc' 'errorWarnPercent=6' \
+  'errorCriticalPercent=101' 'errorCriticalPercent=abc'; do
   if render --set "$bad" >/dev/null 2>&1; then
     fail "chart accepted --set $bad"
   fi
@@ -221,6 +223,12 @@ if ! grep -q -- '- --namespace-warn-threshold=6$' <<<"$MANIFESTS"; then
 fi
 if ! render --set namespaceWarnThreshold=0 | grep -q -- '- --namespace-warn-threshold=0$'; then
   fail "namespaceWarnThreshold=0 (warning off) must render --namespace-warn-threshold=0"
+fi
+if ! grep -q -- '- --error-warn-percent=1$' <<<"$MANIFESTS" || ! grep -q -- '- --error-critical-percent=5$' <<<"$MANIFESTS"; then
+  fail "default render must pass --error-warn-percent=1 and --error-critical-percent=5"
+fi
+if ! render --set errorWarnPercent=0.5 --set errorCriticalPercent=2.5 | grep -q -- '- --error-warn-percent=0.5$'; then
+  fail "errorWarnPercent=0.5 must render --error-warn-percent=0.5"
 fi
 if ! grep -q -- '- --flow-series-budget=1000$' <<<"$MANIFESTS"; then
   fail "default render must pass --flow-series-budget=1000"

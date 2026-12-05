@@ -31,6 +31,8 @@ func main() {
 		tcpPortAllowlistFile      = flag.String("tcp-port-allowlist-file", "", `path to a JSON file overriding the default TCP "known ports" allow-list used to bound port cardinality, e.g. {"tcp":["80","443","8080"]}; TCP ports outside this list (and UDP ports other than 53/DNS) are aggregated into a single "multiple" flow instead of one per port; omit to use the built-in defaults`)
 		refreshInterval           = flag.Duration("refresh-interval", 15*time.Second, "how often the UI polls /api/topology; served to the frontend via /api/config (a ?refreshInterval=<ms> URL param still overrides it)")
 		namespaceWarnThreshold    = flag.Int("namespace-warn-threshold", 6, "how many namespaces from different prefix groups (the part before the first \"-\"), or \"All namespaces\" on a cluster with at least this many, the UI's namespace picker accepts before showing a non-blocking \"may render slowly\" warning; served to the frontend via /api/config; 0 disables the warning")
+		errorWarnPercent          = flag.Float64("error-warn-percent", 1, "error percentage (5xx, failed gRPC calls and missing responses, as a share of the request rate) at or above which the UI marks an Istio HTTP/gRPC edge as a warning; served to the frontend via /api/config; must be above 0 and at most -error-critical-percent")
+		errorCriticalPercent      = flag.Float64("error-critical-percent", 5, "error percentage at or above which the UI marks an Istio HTTP/gRPC edge as critical; served to the frontend via /api/config; at most 100")
 		flowSeriesBudget          = flag.Int("flow-series-budget", 1000, "log a warning when beyla_network_flow_bytes_total holds more than this many series, the sign that the recommended Beyla cardinality profile isn't applied (see docs/flow-cardinality.md); checked at startup and every 5m, logged only when the count crosses the budget; 0 disables the check")
 	)
 	flag.Parse()
@@ -43,6 +45,11 @@ func main() {
 	}
 	if *namespaceWarnThreshold < 0 {
 		slog.Error("invalid namespace warn threshold; must be 0 (off) or positive", "namespace_warn_threshold", *namespaceWarnThreshold)
+		os.Exit(1)
+	}
+	errorThresholds := api.ErrorThresholds{WarnPercent: *errorWarnPercent, CriticalPercent: *errorCriticalPercent}
+	if err := errorThresholds.Validate(); err != nil {
+		slog.Error("invalid error thresholds", "error", err)
 		os.Exit(1)
 	}
 	if *flowSeriesBudget < 0 {
@@ -85,7 +92,7 @@ func main() {
 	mux.HandleFunc("/api/namespaces", api.NamespacesHandler(prom))
 	mux.HandleFunc("/api/protocols", api.ProtocolsHandler())
 	mux.HandleFunc("/api/sources", api.SourcesHandler(prom))
-	mux.HandleFunc("/api/config", api.ConfigHandler(*refreshInterval, *namespaceWarnThreshold))
+	mux.HandleFunc("/api/config", api.ConfigHandler(*refreshInterval, *namespaceWarnThreshold, errorThresholds))
 	// Liveness/readiness only: deliberately doesn't touch Prometheus, whose
 	// outages the UI already reports rather than restarting the pod over.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -95,7 +102,8 @@ func main() {
 	mux.Handle("/", api.UIHandler(assets, uiEmbedded))
 
 	slog.Info("kubelynx listening", "addr", *listenAddr, "prometheus", prom.RedactedURL(), "prometheus_auth", prom.AuthMode(),
-		"refresh_interval", *refreshInterval, "namespace_warn_threshold", *namespaceWarnThreshold, "flow_series_budget", *flowSeriesBudget, "ui_embedded", uiEmbedded)
+		"refresh_interval", *refreshInterval, "namespace_warn_threshold", *namespaceWarnThreshold,
+		"error_warn_percent", *errorWarnPercent, "error_critical_percent", *errorCriticalPercent, "flow_series_budget", *flowSeriesBudget, "ui_embedded", uiEmbedded)
 	// ReadHeaderTimeout bounds slow-header (Slowloris) clients. No
 	// WriteTimeout: /api/topology waits on Prometheus, which can be slow.
 	srv := &http.Server{

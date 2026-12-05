@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { DEFAULT_DISPLAY_OPTIONS, loadDisplayOptions, saveDisplayOptions } from './displayOptions'
+import { DEFAULT_DISPLAY_OPTIONS, edgeLabelText, loadDisplayOptions, saveDisplayOptions } from './displayOptions'
+import type { Flow } from './topology'
 
 const KEY = 'kubelynx.display'
 
@@ -38,5 +39,26 @@ describe('display options persistence', () => {
   it('returns the defaults for unparseable JSON', () => {
     localStorage.setItem(KEY, '{not json')
     expect(loadDisplayOptions()).toEqual(DEFAULT_DISPLAY_OPTIONS)
+  })
+})
+
+describe('edgeLabelText', () => {
+  const base: Flow = { source: 'a/a', target: 'b/b', protocol: 'http', rate: 12.3, metric: 'requests', query: 'q' }
+
+  it('adds the error % to the rate label of a flow with outcomes', () => {
+    expect(edgeLabelText({ ...base, errorRate: 0.5043, outcomes: { '2xx': 11.7957, '5xx': 0.5043 } }, 'rate')).toBe(
+      '12 req/s · 4.1 % err',
+    )
+    expect(edgeLabelText({ ...base, errorRate: 0, outcomes: { '2xx': 12.3 } }, 'rate')).toBe('12 req/s · 0 % err')
+  })
+
+  it('leaves the rate alone for a flow without outcomes', () => {
+    expect(edgeLabelText({ ...base, protocol: 'tcp', metric: 'bytes', rate: 2048 }, 'rate')).toBe('2.0 KB/s')
+  })
+
+  it('respects the label mode', () => {
+    const flow = { ...base, errorRate: 1, outcomes: { '5xx': 1 } }
+    expect(edgeLabelText(flow, 'none')).toBeUndefined()
+    expect(edgeLabelText(flow, 'port')).not.toMatch(/err/)
   })
 })

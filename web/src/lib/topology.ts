@@ -35,6 +35,9 @@ export interface Flow {
   // 0..1 share of the rate that was mutual_tls; present only when
   // security === 'mixed'.
   mtlsRatio?: number
+  // Istio HTTP/gRPC only; absent (not 0) for TCP and Beyla flows.
+  errorRate?: number
+  outcomes?: Record<string, number>
 }
 
 export interface Graph {
@@ -149,10 +152,13 @@ export async function fetchNamespaces(): Promise<NamespacesResponse> {
 // chose at deploy time (--refresh-interval and --namespace-warn-threshold,
 // i.e. the Helm chart's refreshInterval and namespaceWarnThreshold) that the
 // frontend can't know on its own. namespaceWarnThreshold is 0 when the
-// broad-selection warning is turned off.
+// broad-selection warning is turned off. An older backend omits the error
+// thresholds.
 export interface ConfigResponse {
   refreshIntervalMs: number
   namespaceWarnThreshold: number
+  errorWarnPercent?: number
+  errorCriticalPercent?: number
 }
 
 export async function fetchConfig(): Promise<ConfigResponse> {

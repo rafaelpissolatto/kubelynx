@@ -3,7 +3,19 @@ import { flowId, type Flow } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { matchesFlowFilter } from '../lib/flowFilter'
 import { mtlsDescription, mtlsStatusText, securityGlyphVariant, sourceReportsSecurity } from '../lib/flowSecurity'
+import {
+  DEFAULT_ERROR_THRESHOLDS,
+  errorDescription,
+  errorPercentText,
+  errorRateText,
+  errorSeverity,
+  sortFlows,
+  type ErrorThresholds,
+  type FlowSortKey,
+  type SortDirection,
+} from '../lib/flowErrors'
 import { SecurityIcon } from './SecurityGlyph'
+import { ErrorIcon } from './ErrorGlyph'
 
 interface FlowsTableProps {
   flows: Flow[]
@@ -17,11 +29,23 @@ interface FlowsTableProps {
   // #90) is shown only for Istio, the one source that reports it; Beyla gets
   // no column at all rather than a column of "unknown".
   source?: string
+  errorThresholds?: ErrorThresholds
 }
 
-export function FlowsTable({ flows, hiddenIds, selectedId, onSelect, source = '' }: FlowsTableProps) {
+const SORT_LABELS: Record<FlowSortKey, string> = { rate: 'Rate', errorRate: 'Errors/s', errorPercent: 'Error %' }
+
+export function FlowsTable({
+  flows,
+  hiddenIds,
+  selectedId,
+  onSelect,
+  source = '',
+  errorThresholds = DEFAULT_ERROR_THRESHOLDS,
+}: FlowsTableProps) {
   const showMtls = sourceReportsSecurity(source)
+  const showErrors = showMtls
   const [filterText, setFilterText] = useState('')
+  const [sort, setSort] = useState<{ key: FlowSortKey; direction: SortDirection }>({ key: 'rate', direction: 'desc' })
 
   // Filtering happens before sorting so it never disturbs the rate
   // descending order among whatever flows still match.
@@ -35,7 +59,33 @@ export function FlowsTable({ flows, hiddenIds, selectedId, onSelect, source = ''
   // (REQ-004) — a graph can mix byte-rate and request-rate flows (e.g. an
   // Istio source's TCP vs. HTTP/gRPC edges), so this is a within-column
   // ordering convenience, not a claim that the two units are comparable.
-  const sorted = useMemo(() => [...filtered].sort((a, b) => b.rate - a.rate), [filtered])
+  const sortKey = showErrors ? sort.key : 'rate'
+  const sorted = useMemo(() => sortFlows(filtered, sortKey, sort.direction), [filtered, sortKey, sort.direction])
+
+  function toggleSort(key: FlowSortKey) {
+    setSort((prev) =>
+      prev.key === key ? { key, direction: prev.direction === 'desc' ? 'asc' : 'desc' } : { key, direction: 'desc' },
+    )
+  }
+
+  function sortableHead(key: FlowSortKey) {
+    const active = sortKey === key
+    return (
+      <th
+        className="flows-table__head-cell"
+        aria-sort={active ? (sort.direction === 'desc' ? 'descending' : 'ascending') : undefined}
+      >
+        <button type="button" className="flows-table__sort" onClick={() => toggleSort(key)}>
+          {SORT_LABELS[key]}
+          {active && (
+            <span className="flows-table__sort-mark" aria-hidden="true">
+              {sort.direction === 'desc' ? ' ▾' : ' ▴'}
+            </span>
+          )}
+        </button>
+      </th>
+    )
+  }
 
   if (flows.length === 0) {
     return <p className="flows-table__empty">No flows to show.</p>
@@ -59,57 +109,74 @@ export function FlowsTable({ flows, hiddenIds, selectedId, onSelect, source = ''
       {sorted.length === 0 ? (
         <p className="flows-table__empty">No flows match "{filterText}".</p>
       ) : (
-        <table className="flows-table">
-          <colgroup>
-            <col />
-            <col className="flows-table__col--port" />
-            <col className="flows-table__col--bytes" />
-            {showMtls && <col className="flows-table__col--mtls" />}
-          </colgroup>
-          <thead>
-            <tr>
-              <th className="flows-table__head-cell">Flow</th>
-              <th className="flows-table__head-cell">Port</th>
-              <th className="flows-table__head-cell">Rate</th>
-              {showMtls && <th className="flows-table__head-cell">mTLS</th>}
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((flow) => {
-              const id = flowId(flow)
-              const selected = id === selectedId
-              const hidden = hiddenIds?.has(id) ?? false
-              const glyph = showMtls ? securityGlyphVariant(flow) : null
-              return (
-                <tr
-                  key={id}
-                  className={hidden ? 'flows-table__row flows-table__row--hidden' : 'flows-table__row'}
-                  title={hidden ? 'Hidden on the graph (Display: hide low-traffic flows)' : undefined}
-                  aria-selected={selected}
-                  onClick={() => onSelect(id)}
-                >
-                  <td
-                    className="flows-table__cell flows-table__flow-cell"
-                    title={`${flow.source} → ${flow.target}`}
+        <div className="flows-table__scroll">
+          <table className={showErrors ? 'flows-table flows-table--wide' : 'flows-table'}>
+            <colgroup>
+              <col />
+              <col className="flows-table__col--port" />
+              <col className="flows-table__col--bytes" />
+              {showMtls && <col className="flows-table__col--mtls" />}
+              {showErrors && <col className="flows-table__col--errors" />}
+              {showErrors && <col className="flows-table__col--errors" />}
+            </colgroup>
+            <thead>
+              <tr>
+                <th className="flows-table__head-cell">Flow</th>
+                <th className="flows-table__head-cell">Port</th>
+                {showErrors ? sortableHead('rate') : <th className="flows-table__head-cell">Rate</th>}
+                {showMtls && <th className="flows-table__head-cell">mTLS</th>}
+                {showErrors && sortableHead('errorRate')}
+                {showErrors && sortableHead('errorPercent')}
+              </tr>
+            </thead>
+            <tbody>
+              {sorted.map((flow) => {
+                const id = flowId(flow)
+                const selected = id === selectedId
+                const hidden = hiddenIds?.has(id) ?? false
+                const glyph = showMtls ? securityGlyphVariant(flow) : null
+                const severity = showErrors ? errorSeverity(flow, errorThresholds) : null
+                return (
+                  <tr
+                    key={id}
+                    className={hidden ? 'flows-table__row flows-table__row--hidden' : 'flows-table__row'}
+                    title={hidden ? 'Hidden on the graph (Display: hide low-traffic flows)' : undefined}
+                    aria-selected={selected}
+                    onClick={() => onSelect(id)}
                   >
-                    {flow.source} → {flow.target}
-                  </td>
-                  <td className="flows-table__cell">{flow.port || '—'}</td>
-                  <td className="flows-table__cell">{formatRate(flow.rate, flow.metric)}</td>
-                  {showMtls && (
                     <td
-                      className={`flows-table__cell flows-table__mtls-cell${glyph ? ` flows-table__mtls-cell--${glyph}` : ''}`}
-                      title={mtlsDescription(flow) ?? undefined}
+                      className="flows-table__cell flows-table__flow-cell"
+                      title={`${flow.source} → ${flow.target}`}
                     >
-                      {glyph && <SecurityIcon variant={glyph} />}
-                      {mtlsStatusText(flow) ?? '—'}
+                      {flow.source} → {flow.target}
                     </td>
-                  )}
-                </tr>
-              )
-            })}
-          </tbody>
-        </table>
+                    <td className="flows-table__cell">{flow.port || '—'}</td>
+                    <td className="flows-table__cell">{formatRate(flow.rate, flow.metric)}</td>
+                    {showMtls && (
+                      <td
+                        className={`flows-table__cell flows-table__mtls-cell${glyph ? ` flows-table__mtls-cell--${glyph}` : ''}`}
+                        title={mtlsDescription(flow) ?? undefined}
+                      >
+                        {glyph && <SecurityIcon variant={glyph} />}
+                        {mtlsStatusText(flow) ?? '—'}
+                      </td>
+                    )}
+                    {showErrors && <td className="flows-table__cell">{errorRateText(flow)}</td>}
+                    {showErrors && (
+                      <td
+                        className={`flows-table__cell${severity ? ` flows-table__error-cell--${severity}` : ''}`}
+                        title={errorDescription(flow, errorThresholds) ?? undefined}
+                      >
+                        {severity && <ErrorIcon severity={severity} />}
+                        {errorPercentText(flow)}
+                      </td>
+                    )}
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
       )}
     </div>
   )

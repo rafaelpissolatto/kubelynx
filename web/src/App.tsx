@@ -52,6 +52,7 @@ import { canvasKeyAction } from './lib/canvasKeys'
 import { FloatingEdge } from './components/FloatingEdge'
 import { SecurityLegend } from './components/SecurityLegend'
 import { legendStyles } from './lib/flowSecurity'
+import { DEFAULT_ERROR_THRESHOLDS, errorLegendSeverities, type ErrorThresholds } from './lib/flowErrors'
 import {
   clampFlowsPanelWidth,
   isStackedLayout,
@@ -225,6 +226,7 @@ function App() {
   // from /api/config (--namespace-warn-threshold). 0 (off) until it loads,
   // so the UI never hardcodes a threshold of its own.
   const [namespaceWarnThreshold, setNamespaceWarnThreshold] = useState(0)
+  const [errorThresholds, setErrorThresholds] = useState<ErrorThresholds>(DEFAULT_ERROR_THRESHOLDS)
   const [protocols, setProtocols] = useState<ProtocolFilterValue[]>([DEFAULT_PROTOCOL])
   const [protocol, setProtocol] = useState<ProtocolFilterValue>(() => {
     return new URLSearchParams(window.location.search).get('protocol') || DEFAULT_PROTOCOL
@@ -334,6 +336,9 @@ function App() {
           setRefreshIntervalMs(res.refreshIntervalMs)
         }
         if (res.namespaceWarnThreshold > 0) setNamespaceWarnThreshold(res.namespaceWarnThreshold)
+        if (typeof res.errorWarnPercent === 'number' && typeof res.errorCriticalPercent === 'number') {
+          setErrorThresholds({ warnPercent: res.errorWarnPercent, criticalPercent: res.errorCriticalPercent })
+        }
       })
       .catch((err) => {
         // Not worth an error state: polling keeps the built-in default and
@@ -578,15 +583,20 @@ function App() {
 
   const { edgeLabels, trafficAnimation, highlightPlaintext } = displayOptions
   const edgeDisplay = useMemo(
-    () => ({ edgeLabels, trafficAnimation, highlightPlaintext }),
-    [edgeLabels, trafficAnimation, highlightPlaintext],
+    () => ({ edgeLabels, trafficAnimation, highlightPlaintext, errorThresholds }),
+    [edgeLabels, trafficAnimation, highlightPlaintext, errorThresholds],
   )
   // The mTLS legend (issues #90, #105) lists the security styles of the
   // edges actually drawn — none for Beyla, whose flows carry no
   // Flow.security, so no legend at all there.
+  const renderedFlows = useMemo(() => renderedEdges.map((edge) => edge.data?.flow as Flow | undefined), [renderedEdges])
   const securityLegendStyles = useMemo(
-    () => legendStyles(renderedEdges.map((edge) => edge.data?.flow as Flow | undefined), highlightPlaintext),
-    [renderedEdges, highlightPlaintext],
+    () => legendStyles(renderedFlows, highlightPlaintext),
+    [renderedFlows, highlightPlaintext],
+  )
+  const errorLegendRows = useMemo(
+    () => errorLegendSeverities(renderedFlows, errorThresholds),
+    [renderedFlows, errorThresholds],
   )
 
   const searchCurrentIndex = searchCursor ? (emphasis?.matches.indexOf(searchCursor) ?? -1) : -1
@@ -984,7 +994,12 @@ function App() {
                     ariaLabel="Minimap"
                   />
                 )}
-                <SecurityLegend styles={securityLegendStyles} defaultOpen={!stackedLayout} />
+                <SecurityLegend
+                  styles={securityLegendStyles}
+                  errorSeverities={errorLegendRows}
+                  errorThresholds={errorThresholds}
+                  defaultOpen={!stackedLayout}
+                />
               </ReactFlow>
             </EdgeDisplayContext.Provider>
           )}
@@ -1026,6 +1041,7 @@ function App() {
               selectedId={selectedFlowId}
               onSelect={toggleSelectedFlow}
               source={source}
+              errorThresholds={errorThresholds}
             />
           )}
           <FlowDetailPanel flow={selectedFlow} />

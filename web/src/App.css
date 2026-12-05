@@ -36,6 +36,11 @@ body,
   /* mTLS status not reported (#105): neutral, not a warning, but distinct
      from the purple mTLS line. */
   --edge-unknown: #8b8fa3;
+  /* Error rate of Istio HTTP/gRPC flows (issue #91): warning and critical
+     edges, badges and table cells. Never the only cue: each pairs with a
+     triangle glyph (outline vs. solid) and a thicker line. */
+  --edge-error-warning: #f5a65b;
+  --edge-error-critical: #ff6b81;
   --danger: #f28b82;
   /* Non-blocking warnings, e.g. the broad namespace selection banner. */
   --warning: #f2c46b;
@@ -76,6 +81,8 @@ body,
   --edge-plaintext: #c0392b;
   --edge-mixed: #8a5a00;
   --edge-unknown: #6b7080;
+  --edge-error-warning: #a84f00;
+  --edge-error-critical: #c2185b;
   --danger: #c0392b;
   --warning: #7a4f00;
   --warning-surface: #fff4dc;
@@ -1038,6 +1045,53 @@ body,
   width: 120px;
 }
 
+/* Istio only (issue #91): Errors/s and Error %. The table keeps a minimum
+   width so the Flow column stays readable; the container scrolls sideways
+   on a narrow panel. */
+.flows-table__col--errors {
+  width: 76px;
+}
+
+/* Only the table scrolls sideways, so the filter and flow detail stay put.
+   Its header then scrolls with the panel instead of sticking. */
+.flows-table__scroll {
+  overflow-x: auto;
+}
+
+.flows-table--wide {
+  min-width: 560px;
+}
+
+.flows-table__sort {
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.flows-table__sort:hover {
+  color: var(--text);
+}
+
+.flows-table__sort:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.flows-table__error-cell--warning {
+  color: var(--edge-error-warning);
+  font-weight: 600;
+}
+
+.flows-table__error-cell--critical {
+  color: var(--edge-error-critical);
+  font-weight: 600;
+}
+
 .flows-table__head-cell {
   position: sticky;
   top: 0;
@@ -1353,6 +1407,30 @@ body,
   margin: -4px 0 8px;
 }
 
+/* Error rate and per-class breakdown — Istio HTTP/gRPC flows only (#91). */
+.flow-detail__errors {
+  color: var(--text-muted);
+  margin: -4px 0 8px;
+}
+
+.flow-detail__outcomes {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: max-content max-content;
+  column-gap: 16px;
+}
+
+.flow-detail__outcome {
+  display: contents;
+}
+
+.flow-detail__outcome--error {
+  color: var(--text);
+  font-weight: 600;
+}
+
 .flow-detail__query {
   margin: 0;
   padding: 8px;
@@ -1516,6 +1594,17 @@ body,
   stroke-linecap: round;
 }
 
+/* Error rate (issue #91), after the mTLS rules so its tint wins on an edge
+   that has both; the mTLS stroke pattern and lock badge stay. The thicker
+   line is set inline by FloatingEdge. */
+.flow-edge--error-warning .react-flow__edge-path {
+  stroke: var(--edge-error-warning);
+}
+
+.flow-edge--error-critical .react-flow__edge-path {
+  stroke: var(--edge-error-critical);
+}
+
 /* The lock badge at the label position: a disc in the page background,
    ringed and filled with the status color. */
 .flow-edge__badge-disc {
@@ -1544,14 +1633,31 @@ body,
   color: var(--edge-unknown);
 }
 
-/* Inline lock icon beside text (flows table, flow detail, legend). */
+.flow-edge__badge--error-warning,
+.error-glyph--warning {
+  color: var(--edge-error-warning);
+}
+
+.flow-edge__badge--error-critical,
+.error-glyph--critical {
+  color: var(--edge-error-critical);
+}
+
+/* The "!" punched out of the solid critical triangle. */
+.error-glyph__mark--knockout {
+  stroke: var(--bg);
+}
+
+/* Inline lock and error icons beside text (flows table, flow detail,
+   legend). */
+.error-icon,
 .security-icon {
   flex: none;
   vertical-align: -1px;
   margin-right: 4px;
 }
 
-/* mTLS legend (components/SecurityLegend.tsx): a small panel in the canvas
+/* Edge legend (components/SecurityLegend.tsx): a small panel in the canvas
    corner, styled like the Controls and minimap. */
 .react-flow__panel.security-legend {
   padding: 6px 10px;
