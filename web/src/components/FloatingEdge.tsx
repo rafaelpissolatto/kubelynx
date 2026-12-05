@@ -5,7 +5,9 @@ import { EDGE_STROKE_WIDTH, type TrafficDots } from '../lib/layout'
 import type { Flow } from '../lib/topology'
 import { EdgeDisplayContext, edgeLabelText } from '../lib/displayOptions'
 import { edgeSecurityVariant, mtlsDescription, type EdgeSecurityVariant } from '../lib/flowSecurity'
+import { errorDescription, errorSeverity, type ErrorSeverity } from '../lib/flowErrors'
 import { SecurityGlyphShape } from './SecurityGlyph'
+import { ErrorGlyphShape } from './ErrorGlyph'
 import {
   chevronMark,
   chooseRoute,
@@ -61,6 +63,10 @@ const markZoom = (s: { transform: [number, number, number] }) =>
 // The mTLS badge (issue #90): a disc behind the lock glyph, in screen
 // pixels like the direction marks.
 const BADGE_RADIUS = 8
+const BADGE_GAP = 2
+
+// Thicker, so severity still reads without color or a visible badge.
+const ERROR_STROKE_WIDTH: Record<ErrorSeverity, number> = { warning: 2.5, critical: 3.5 }
 
 // Rough size of the shown label — PROTOCOL :PORT or a rate, per Display ▾
 // (React Flow's 10px edge text plus labelBgPadding below), in flow units —
@@ -227,18 +233,21 @@ function DirectionMarks({
   )
 }
 
-type BadgePlacement = { x: number; y: number; labelShown: boolean }
+type BadgePlacement = { x: number; y: number; labelShown: boolean; count: number }
 
 // The badge sits at the label position; while the label is shown it moves
 // just above it, so neither covers the other.
-function badgeCenter(badge: BadgePlacement, scale: number): { x: number; y: number } {
-  return badge.labelShown ? { x: badge.x, y: badge.y - 9 - (BADGE_RADIUS + 2) * scale } : badge
+function badgeCenter(badge: BadgePlacement, scale: number, index = 0): { x: number; y: number } {
+  const y = badge.labelShown ? badge.y - 9 - (BADGE_RADIUS + 2) * scale : badge.y
+  const offset = (index - (badge.count - 1) / 2) * (2 * BADGE_RADIUS + BADGE_GAP) * scale
+  return { x: badge.x + offset, y }
 }
 
 function badgeBox(badge: BadgePlacement, scale: number): KeepClear {
-  const { x, y } = badgeCenter(badge, scale)
+  const { y } = badgeCenter(badge, scale)
   const half = BADGE_RADIUS * scale
-  return { x, y, halfWidth: half, halfHeight: half, gap: LABEL_GAP * scale }
+  const halfWidth = half + ((badge.count - 1) / 2) * (2 * BADGE_RADIUS + BADGE_GAP) * scale
+  return { x: badge.x, y, halfWidth, halfHeight: half, gap: LABEL_GAP * scale }
 }
 
 // The mTLS status badge (issue #90): a lock glyph on a disc, its own
@@ -265,6 +274,31 @@ function SecurityBadge({
   )
 }
 
+function ErrorBadge({
+  severity,
+  placement,
+  description,
+}: {
+  severity: ErrorSeverity
+  placement: BadgePlacement
+  description: string | null
+}) {
+  const scale = 1 / useStore(markZoom)
+  const { x, y } = badgeCenter(placement, scale, placement.count - 1)
+  return (
+    <g className={`flow-edge__badge flow-edge__badge--error-${severity}`} transform={`translate(${x} ${y}) scale(${scale})`}>
+      {description && <title>{description}</title>}
+      <circle r={BADGE_RADIUS} className="flow-edge__badge-disc" />
+      <ErrorGlyphShape severity={severity} />
+    </g>
+  )
+}
+
+function edgeClassName(variant: EdgeSecurityVariant | null, severity: ErrorSeverity | null): string | undefined {
+  const classes = [variant && `flow-edge--${variant}`, severity && `flow-edge--error-${severity}`].filter(Boolean)
+  return classes.length > 0 ? classes.join(' ') : undefined
+}
+
 // A short horizontal edge drawn the way FloatingEdge draws one (#105): the
 // same line, arrowhead and badge, with the same classes, so the legend's
 // samples follow every edge style rule instead of restyling a plain line.
@@ -274,9 +308,16 @@ function SecurityBadge({
 const LEGEND_SAMPLE_WIDTH = 52
 const LEGEND_SAMPLE_HEIGHT = 2 * BADGE_RADIUS + 2
 
-export function EdgeLegendSample({ variant }: { variant: EdgeSecurityVariant | null }) {
+export function EdgeLegendSample({
+  variant,
+  severity = null,
+}: {
+  variant: EdgeSecurityVariant | null
+  severity?: ErrorSeverity | null
+}) {
   const y = LEGEND_SAMPLE_HEIGHT / 2
   const end = LEGEND_SAMPLE_WIDTH - 1
+  const strokeWidth = severity ? ERROR_STROKE_WIDTH[severity] : EDGE_STROKE_WIDTH
   return (
     <svg
       className="security-legend__sample"
@@ -285,8 +326,8 @@ export function EdgeLegendSample({ variant }: { variant: EdgeSecurityVariant | n
       aria-hidden="true"
       focusable="false"
     >
-      <g className={variant ? `flow-edge--${variant}` : undefined}>
-        <path d={`M 1 ${y} L ${end} ${y}`} fill="none" className="react-flow__edge-path flow-edge__line" style={{ strokeWidth: EDGE_STROKE_WIDTH }} />
+      <g className={edgeClassName(variant, severity)}>
+        <path d={`M 1 ${y} L ${end} ${y}`} fill="none" className="react-flow__edge-path flow-edge__line" style={{ strokeWidth }} />
         <path
           d={ARROWHEAD_PATH}
           transform={`translate(${end} ${y})`}
@@ -297,6 +338,12 @@ export function EdgeLegendSample({ variant }: { variant: EdgeSecurityVariant | n
           <g className={`flow-edge__badge flow-edge__badge--${variant}`} transform={`translate(${end / 2} ${y})`}>
             <circle r={BADGE_RADIUS} className="flow-edge__badge-disc" />
             <SecurityGlyphShape variant={variant} />
+          </g>
+        )}
+        {severity && (
+          <g className={`flow-edge__badge flow-edge__badge--error-${severity}`} transform={`translate(${end / 2} ${y})`}>
+            <circle r={BADGE_RADIUS} className="flow-edge__badge-disc" />
+            <ErrorGlyphShape severity={severity} />
           </g>
         )}
       </g>
@@ -342,11 +389,15 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
   // mTLS status (issue #90): Istio flows only — a Beyla flow has no
   // Flow.security, gets no variant, and renders exactly as before.
   const security = edgeSecurityVariant(flow, display.highlightPlaintext)
-  const badge: BadgePlacement | null = security ? { x: labelX, y: labelY, labelShown: !!showLabel } : null
+  const severity = errorSeverity(flow, display.errorThresholds)
+  const badgeCount = (security ? 1 : 0) + (severity ? 1 : 0)
+  const badge: BadgePlacement | null =
+    badgeCount > 0 ? { x: labelX, y: labelY, labelShown: !!showLabel, count: badgeCount } : null
+  const lineStyle = severity ? { ...style, strokeWidth: ERROR_STROKE_WIDTH[severity] } : style
 
   return (
     <g
-      className={security ? `flow-edge--${security}` : undefined}
+      className={edgeClassName(security, severity)}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
@@ -368,7 +419,7 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
       <BaseEdge
         id={id}
         path={path}
-        style={style}
+        style={lineStyle}
         className="flow-edge__line"
         label={showLabel ? labelText : undefined}
         labelX={showLabel ? labelX : undefined}
@@ -393,6 +444,13 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
         ))}
       {security && badge && flow && (
         <SecurityBadge variant={security} placement={badge} description={mtlsDescription(flow)} />
+      )}
+      {severity && badge && flow && (
+        <ErrorBadge
+          severity={severity}
+          placement={badge}
+          description={errorDescription(flow, display.errorThresholds)}
+        />
       )}
     </g>
   )

@@ -1,6 +1,7 @@
 import { createContext } from 'react'
 import { flowId, type Flow, type Metric } from './topology'
 import { formatRate } from './format'
+import { DEFAULT_ERROR_THRESHOLDS, errorPercent, formatErrorPercent, type ErrorThresholds } from './flowErrors'
 import { edgeLabel } from './layout'
 
 // How the graph is drawn, chosen under Display ▾ (issue #76). None of these
@@ -117,16 +118,23 @@ export function hiddenFlowIds(flows: Flow[], cutoff: LowTrafficCutoff): Set<stri
 // The label text an edge shows (on hover or selection) for a label mode.
 export function edgeLabelText(flow: Flow, mode: EdgeLabelMode): string | undefined {
   if (mode === 'none') return undefined
-  if (mode === 'rate') return formatRate(flow.rate, flow.metric)
+  if (mode === 'rate') {
+    const pct = errorPercent(flow)
+    const rate = formatRate(flow.rate, flow.metric)
+    return pct === null ? rate : `${rate} · ${formatErrorPercent(pct)} err`
+  }
   return edgeLabel(flow) || undefined
 }
 
 // The per-edge options FloatingEdge reads; provided around <ReactFlow> in
 // App.tsx so a change re-renders edges without rebuilding edge objects.
-export type EdgeDisplayOptions = Pick<DisplayOptions, 'edgeLabels' | 'trafficAnimation' | 'highlightPlaintext'>
+export type EdgeDisplayOptions = Pick<DisplayOptions, 'edgeLabels' | 'trafficAnimation' | 'highlightPlaintext'> & {
+  errorThresholds: ErrorThresholds
+}
 
 export const EdgeDisplayContext = createContext<EdgeDisplayOptions>({
   edgeLabels: DEFAULT_DISPLAY_OPTIONS.edgeLabels,
   trafficAnimation: DEFAULT_DISPLAY_OPTIONS.trafficAnimation,
   highlightPlaintext: DEFAULT_DISPLAY_OPTIONS.highlightPlaintext,
+  errorThresholds: DEFAULT_ERROR_THRESHOLDS,
 })

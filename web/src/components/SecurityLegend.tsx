@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Panel } from '@xyflow/react'
 import type { LegendStyle } from '../lib/flowSecurity'
+import type { ErrorSeverity, ErrorThresholds } from '../lib/flowErrors'
 import { EdgeLegendSample } from './FloatingEdge'
 
 interface SecurityLegendProps {
@@ -8,6 +9,8 @@ interface SecurityLegendProps {
   // legendStyles), so every drawn edge has exactly one row and no row
   // describes something the canvas isn't showing (#105).
   styles: readonly LegendStyle[]
+  errorSeverities: readonly ErrorSeverity[]
+  errorThresholds: ErrorThresholds
   // Whether the legend starts expanded. App.tsx starts it collapsed on the
   // stacked phone layout (#97), where an open legend would cover edges.
   defaultOpen: boolean
@@ -29,18 +32,28 @@ const TEXT: Record<LegendStyle, string> = {
 // canvas; real text sits beside each sample, not icons alone. A native
 // <details> disclosure, so it can be folded out of the way (keyboard and
 // screen reader support come with the element).
-export function SecurityLegend({ styles, defaultOpen }: SecurityLegendProps) {
+export function SecurityLegend({ styles, errorSeverities, errorThresholds, defaultOpen }: SecurityLegendProps) {
   const [open, setOpen] = useState(defaultOpen)
-  if (styles.length === 0) return null
+  if (styles.length === 0 && errorSeverities.length === 0) return null
   return (
     <Panel position="top-right" className="security-legend">
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary className="security-legend__summary">mTLS legend</summary>
-        <ul className="security-legend__list" aria-label="Edge mTLS legend">
+        <summary className="security-legend__summary">Edge legend</summary>
+        <ul className="security-legend__list" aria-label="Edge legend">
           {styles.map((style) => (
             <li key={style} className="security-legend__row">
               <EdgeLegendSample variant={style === 'plain' ? null : style} />
               <span>{TEXT[style]}</span>
+            </li>
+          ))}
+          {errorSeverities.map((severity) => (
+            <li key={severity} className="security-legend__row">
+              <EdgeLegendSample variant={null} severity={severity} />
+              <span>
+                {severity === 'critical'
+                  ? `Errors ≥ ${errorThresholds.criticalPercent} % (critical)`
+                  : `Errors ≥ ${errorThresholds.warnPercent} % (warning)`}
+              </span>
             </li>
           ))}
         </ul>

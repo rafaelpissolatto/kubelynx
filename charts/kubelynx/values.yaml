@@ -43,6 +43,14 @@ refreshInterval: 15s
 # 0 turns the warning off. Selections are never capped.
 namespaceWarnThreshold: 6
 
+# Error thresholds for Istio HTTP/gRPC edges (--error-warn-percent,
+# --error-critical-percent): the share of an edge's requests that were errors
+# (5xx, failed gRPC calls, no response) at or above which the UI marks it as a
+# warning or as critical. Numbers, 0 < errorWarnPercent <= errorCriticalPercent
+# <= 100.
+errorWarnPercent: 1
+errorCriticalPercent: 5
+
 # Passed as --flow-series-budget: KubeLynx logs a warning when
 # beyla_network_flow_bytes_total holds more than this many series, a sign the
 # recommended Beyla cardinality profile isn't applied (docs/flow-cardinality.md).

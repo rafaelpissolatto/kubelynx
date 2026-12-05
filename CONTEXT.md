@@ -20,3 +20,6 @@ Whether a Flow's traffic was mutually-TLS-encrypted, as reported by Istio's `con
 - `unknown`: the label was missing or `unknown` on every sample.
 _Avoid_: "secure"/"insecure" in the UI; say mTLS / plaintext. Added to the `/api/topology` contract by issue #90 as optional fields (see ADR 0002's amendment).
 
+**Flow outcomes** (error rate):
+How a Flow's requests ended, summed per outcome class from Istio's `istio_requests_total` labels: `2xx`/`3xx`/`4xx`/`5xx` (and the rare `1xx`) from `response_code`, `grpc_error` when `grpc_response_status` is set and not `0` (OK), and `no_response` when `response_code` is `0`. A Flow's **error rate** is the per-second rate of its `5xx`, `grpc_error` and `no_response` outcomes; 4xx is not an error. Its **error %** is error rate over the Flow's rate, computed in the UI, and drawn as a *warning* or *critical* edge at configurable thresholds (default 1 % / 5 %). Only HTTP/gRPC Flows of the Istio source have outcomes; a TCP or Beyla Flow has none (absent, shown as "n/a", never 0 %). Added by issue #91 as optional `/api/topology` fields (see ADR 0002's amendment).
+_Avoid_: showing raw response codes per edge; "failure rate" for 4xx.

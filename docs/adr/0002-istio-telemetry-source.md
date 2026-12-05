@@ -45,3 +45,28 @@ Example (`source=istio`):
 
 Example (`source=beyla`), unchanged: `{"source":"demo/frontend","target":"demo/api","protocol":"TCP","port":"8080","rate":1200,"metric":"bytes","query":"…"}`
 
+## Amendment: per-Flow error rate and response outcomes (issue #91)
+
+`istio_requests_total` carries `response_code`, `grpc_response_status` and `response_flags`, which KubeLynx used to drop when summing samples into a `Flow`. Issue #91 keeps the first two through aggregation as two more **optional** `Flow` fields, additive and backward compatible like the mTLS ones:
+
+```go
+// Flow (internal/topology/graph.go), new fields only
+ErrorRate *float64           `json:"errorRate,omitempty"` // errors/s; 0 on a healthy L7 edge, omitted when there are no outcomes
+Outcomes  map[string]float64 `json:"outcomes,omitempty"`  // rate per class: "1xx".."5xx", "grpc_error", "no_response"
+```
+
+Each request sample gets one class (`outcomeClass` in `internal/topology/istio.go`): `grpc_error` if `grpc_response_status` is set and not `0`, else `no_response` if `response_code` is `0`, else the `response_code`'s class. Without `grpc_response_status`, gRPC falls back to the HTTP code, which under-counts failures because gRPC reports errors in trailers on an HTTP 200. Errors are `5xx`, `grpc_error` and `no_response`; 4xx is not, because 404/401 are often expected. Classes, not raw codes, keep the payload small.
+
+- `ErrorRate` is a pointer so "healthy" (`0`) and "not observable" (absent) stay distinct: TCP edges (`istio_tcp_*`, which have no response code) and every Beyla edge omit both fields, and the UI shows "n/a" there, never 0 %.
+- The error ratio (`errorRate / rate`) is computed in the UI only; the server sends rates.
+- The UI's warning and critical thresholds are percentages served by `/api/config` (`errorWarnPercent`, `errorCriticalPercent`; flags `--error-warn-percent` / `--error-critical-percent`, Helm `errorWarnPercent` / `errorCriticalPercent`; default 1 and 5).
+- `response_flags` (retries, upstream failures, circuit breaking) is not read yet; it is the issue's stretch goal.
+
+Observed on the ambient lab mesh: only the waypoint reports `istio_requests_total` (`response_code="200"`, `response_flags="-"`, no `grpc_response_status` label, since the demo has no gRPC traffic). Traffic that only ztunnel handles produces `istio_tcp_*` series alone, with `response_flags` but no response code, so those edges have no outcomes.
+
+Example (`source=istio`):
+
+```json
+{"source":"mesh-frontend/frontend","target":"mesh-backend/backend","protocol":"http","rate":10,"metric":"requests","query":"…","security":"mutual_tls","errorRate":0.5,"outcomes":{"2xx":9.5,"5xx":0.5}}
+{"source":"mesh-frontend/frontend","target":"mesh-backend/backend","protocol":"tcp","rate":5120,"metric":"bytes","query":"…","security":"mutual_tls"}
+```

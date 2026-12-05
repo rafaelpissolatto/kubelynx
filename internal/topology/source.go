@@ -39,17 +39,8 @@ type querySource interface {
 	// may ignore it.
 	buildQuery(namespaces []string, protocol string, classes ProtocolClasses) string
 
-	// mapSample maps one result-vector sample's label set to its two
-	// Workload endpoints, the protocol/port values BuildTopology groups
-	// edges by, and which Metric kind (MetricBytes or MetricRequests) the
-	// sample belongs to. ok=false means the sample lacks enough identity
-	// to produce an edge and BuildTopology skips it. security is the
-	// sample's connection security policy as the source reports it (Istio:
-	// "mutual_tls", "none", or "unknown" for a missing/unrecognised value);
-	// a source that doesn't observe connection security (Beyla) returns ""
-	// for every sample, and BuildTopology then leaves Flow.Security unset
-	// (see edgeSecurity).
-	mapSample(metric model.Metric) (src, dst Workload, protocol, port, metricKind, security string, ok bool)
+	// mapSample reads one sample; ok=false means it has no edge identity.
+	mapSample(metric model.Metric) (sample mappedSample, ok bool)
 
 	// edgeQuery renders the drill-down PromQL for one aggregated edge
 	// (src, dst, protocol, port as BuildTopology computed them).
@@ -57,6 +48,17 @@ type querySource interface {
 	// for a source with per-port detail (Beyla); a source without ports
 	// (Istio) may ignore it.
 	edgeQuery(src, dst Workload, protocol, port string, cardinality PortCardinality) string
+}
+
+// mappedSample is one result-vector sample as a querySource reads it.
+type mappedSample struct {
+	src, dst       Workload
+	protocol, port string
+	metricKind     string
+	// security and outcome are "" when the source doesn't report them
+	// (Beyla, and TCP for outcome), which leaves the Flow fields unset.
+	security string
+	outcome  string
 }
 
 // sourceFor resolves source to its querySource implementation. "" and

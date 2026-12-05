@@ -1,6 +1,7 @@
 import type { Flow } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { mtlsDescription, mtlsStatusText, securityGlyphVariant } from '../lib/flowSecurity'
+import { errorPercentText, errorRateText, outcomeRows } from '../lib/flowErrors'
 import { SecurityIcon } from './SecurityGlyph'
 
 interface FlowDetailPanelProps {
@@ -20,6 +21,7 @@ export function FlowDetailPanel({ flow }: FlowDetailPanelProps) {
   // row at all rather than "unknown".
   const mtls = mtlsStatusText(flow)
   const glyph = securityGlyphVariant(flow)
+  const outcomes = outcomeRows(flow)
 
   return (
     <div className="flow-detail">
@@ -34,6 +36,21 @@ export function FlowDetailPanel({ flow }: FlowDetailPanelProps) {
         <div className="flow-detail__security" title={mtlsDescription(flow) ?? undefined}>
           {glyph && <SecurityIcon variant={glyph} />}
           mTLS: {mtls}
+        </div>
+      )}
+      {flow.outcomes && (
+        <div className="flow-detail__errors">
+          <div>
+            Errors: {errorRateText(flow)}/s ({errorPercentText(flow)})
+          </div>
+          <ul className="flow-detail__outcomes" aria-label="Responses by outcome">
+            {outcomes.map((row) => (
+              <li key={row.outcome} className={row.error ? 'flow-detail__outcome flow-detail__outcome--error' : 'flow-detail__outcome'}>
+                <span>{row.label}</span>
+                <span>{formatRate(row.rate, 'requests')}</span>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
       <pre className="flow-detail__query">{flow.query}</pre>

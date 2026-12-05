@@ -52,6 +52,13 @@ const (
 	// mapSample).
 	istioSecurityLabel = "connection_security_policy"
 
+	// On the ambient lab, only the waypoint reports istio_requests_total
+	// (response_code set, grpc_response_status absent without gRPC traffic).
+	// ztunnel-only traffic has just istio_tcp_* series, with no response
+	// code, so those edges get no outcomes.
+	istioResponseCodeLabel = "response_code"
+	istioGRPCStatusLabel   = "grpc_response_status"
+
 	// istioProtocolTCP is the request_protocol value istio_tcp_sent_bytes_total
 	// and istio_tcp_received_bytes_total both carry, confirmed against the
 	// lab cluster — it's what distinguishes a TCP (MetricBytes) sample from
@@ -134,7 +141,7 @@ func istioMetricQuery(metricName string, namespaces []string, extraMatcher strin
 // connection_security_policy, normalised to SecurityUnknown when the label
 // is missing or carries any value other than mutual_tls/none — never "",
 // since Istio does observe connection security (see edgeSecurity).
-func (istioSource) mapSample(metric model.Metric) (src, dst Workload, protocol, port, metricKind, security string, ok bool) {
+func (istioSource) mapSample(metric model.Metric) (mappedSample, bool) {
 	srcName := string(metric[istioSrcWorkloadLabel])
 	srcNS := string(metric[istioSrcNSLabel])
 	dstName := string(metric[istioDstWorkloadLabel])
@@ -142,25 +149,45 @@ func (istioSource) mapSample(metric model.Metric) (src, dst Workload, protocol, 
 
 	if !isResolvedIstioIdentity(srcName) || !isResolvedIstioIdentity(srcNS) ||
 		!isResolvedIstioIdentity(dstName) || !isResolvedIstioIdentity(dstNS) {
-		return Workload{}, Workload{}, "", "", "", "", false
+		return mappedSample{}, false
 	}
 
-	src = Workload{ID: workloadID(srcNS, srcName), Name: srcName, Namespace: srcNS}
-	dst = Workload{ID: workloadID(dstNS, dstName), Name: dstName, Namespace: dstNS}
-
-	protocol = string(metric[istioProtocolLabel])
-	metricKind = MetricRequests
-	if protocol == istioProtocolTCP {
-		metricKind = MetricBytes
+	// No destination-port label exists on these metrics (VERIFY-001).
+	m := mappedSample{
+		src:        Workload{ID: workloadID(srcNS, srcName), Name: srcName, Namespace: srcNS},
+		dst:        Workload{ID: workloadID(dstNS, dstName), Name: dstName, Namespace: dstNS},
+		protocol:   string(metric[istioProtocolLabel]),
+		metricKind: MetricRequests,
+		security:   string(metric[istioSecurityLabel]),
 	}
-	// No destination-port label exists on any of these metrics (VERIFY-001).
-	port = ""
-
-	security = string(metric[istioSecurityLabel])
-	if security != SecurityMutualTLS && security != SecurityNone {
-		security = SecurityUnknown
+	if m.protocol == istioProtocolTCP {
+		m.metricKind = MetricBytes
+	} else {
+		m.outcome = outcomeClass(string(metric[istioResponseCodeLabel]), string(metric[istioGRPCStatusLabel]))
 	}
-	return src, dst, protocol, port, metricKind, security, true
+	if m.security != SecurityMutualTLS && m.security != SecurityNone {
+		m.security = SecurityUnknown
+	}
+	return m, true
+}
+
+// outcomeClass classifies a request sample's response, or "" if unknown.
+// A non-OK gRPC status wins because gRPC fails inside an HTTP 200; without
+// one, gRPC falls back to the HTTP code and under-counts failures.
+// response_code "0" means no response at all (e.g. a reset), an error.
+// 4xx isn't an error: 404s and 401s are often expected.
+func outcomeClass(responseCode, grpcStatus string) string {
+	if grpcStatus != "" && grpcStatus != "0" {
+		return OutcomeGRPCError
+	}
+	if responseCode == "0" {
+		return OutcomeNoResponse
+	}
+	code, err := strconv.Atoi(responseCode)
+	if err != nil || code < 100 || code > 599 {
+		return ""
+	}
+	return []string{Outcome1xx, Outcome2xx, Outcome3xx, Outcome4xx, Outcome5xx}[code/100-1]
 }
 
 // isResolvedIstioIdentity reports whether v is a usable workload/namespace

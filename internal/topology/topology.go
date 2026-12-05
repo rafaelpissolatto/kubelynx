@@ -79,34 +79,32 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 	// An edge gets an entry only from samples whose source reported a
 	// policy (security != ""), so a Beyla edge never has one.
 	edgePolicyRates := map[edgeKey]map[string]float64{}
+	edgeOutcomes := map[edgeKey]map[string]float64{}
 
 	for _, sample := range vector {
-		src, dst, flowProtocol, rawPort, metricKind, security, ok := qs.mapSample(sample.Metric)
+		m, ok := qs.mapSample(sample.Metric)
 		if !ok {
 			// Without both endpoints' identity there's no edge to draw.
 			continue
 		}
 
-		mergeWorkload(nodes, src)
-		mergeWorkload(nodes, dst)
+		mergeWorkload(nodes, m.src)
+		mergeWorkload(nodes, m.dst)
 
 		key := edgeKey{
-			source:   src.ID,
-			target:   dst.ID,
-			protocol: flowProtocol,
-			port:     boundedPort(flowProtocol, rawPort, cardinality),
+			source:   m.src.ID,
+			target:   m.dst.ID,
+			protocol: m.protocol,
+			port:     boundedPort(m.protocol, m.port, cardinality),
 		}
 		if _, seen := edgeValues[key]; !seen {
 			edgeOrder = append(edgeOrder, key)
 		}
-		edgeValues[key] += float64(sample.Value)
-		edgeMetric[key] = metricKind
-		if security != "" {
-			if edgePolicyRates[key] == nil {
-				edgePolicyRates[key] = map[string]float64{}
-			}
-			edgePolicyRates[key][security] += float64(sample.Value)
-		}
+		value := float64(sample.Value)
+		edgeValues[key] += value
+		edgeMetric[key] = m.metricKind
+		addRate(edgePolicyRates, key, m.security, value)
+		addRate(edgeOutcomes, key, m.outcome, value)
 	}
 
 	nodeList := make([]Workload, 0, len(nodes))
@@ -128,6 +126,8 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 			Query:     qs.edgeQuery(nodes[key.source], nodes[key.target], key.protocol, key.port, cardinality),
 			Security:  security,
 			MTLSRatio: mtlsRatio,
+			ErrorRate: errorRate(edgeOutcomes[key]),
+			Outcomes:  edgeOutcomes[key],
 		})
 	}
 	sort.Slice(edges, func(i, j int) bool {
@@ -138,6 +138,31 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 	})
 
 	return Graph{Nodes: nodeList, Edges: edges}, nil
+}
+
+// addRate adds value to rates[key][class]; an empty class adds nothing.
+func addRate(rates map[edgeKey]map[string]float64, key edgeKey, class string, value float64) {
+	if class == "" {
+		return
+	}
+	if rates[key] == nil {
+		rates[key] = map[string]float64{}
+	}
+	rates[key][class] += value
+}
+
+// errorRate sums an edge's error outcomes, or nil when it has none.
+func errorRate(outcomes map[string]float64) *float64 {
+	if outcomes == nil {
+		return nil
+	}
+	var sum float64
+	for class, rate := range outcomes {
+		if isErrorOutcome(class) {
+			sum += rate
+		}
+	}
+	return &sum
 }
 
 // edgeSecurity derives one edge's Flow.Security and Flow.MTLSRatio from its
@@ -179,33 +204,36 @@ func (beylaSource) buildQuery(namespaces []string, protocol string, classes Prot
 	return buildTopologyQuery(namespaces, protocol, classes)
 }
 
-// mapSample returns security "" for every sample: Beyla's network flow
-// metrics carry no connection security information.
-func (beylaSource) mapSample(metric model.Metric) (src, dst Workload, protocol, port, metricKind, security string, ok bool) {
+// mapSample leaves security and outcome "": Beyla reports neither.
+func (beylaSource) mapSample(metric model.Metric) (mappedSample, bool) {
 	srcName := string(metric["k8s_src_owner_name"])
 	srcNS := string(metric["k8s_src_namespace"])
 	dstName := string(metric["k8s_dst_owner_name"])
 	dstNS := string(metric["k8s_dst_namespace"])
 
 	if srcName == "" || srcNS == "" || dstName == "" || dstNS == "" {
-		return Workload{}, Workload{}, "", "", "", "", false
+		return mappedSample{}, false
 	}
 
-	src = Workload{
+	src := Workload{
 		ID:        workloadID(srcNS, srcName),
 		Name:      srcName,
 		Namespace: srcNS,
 		OwnerKind: normalizeOwnerKind(string(metric["k8s_src_owner_type"])),
 	}
-	dst = Workload{
+	dst := Workload{
 		ID:        workloadID(dstNS, dstName),
 		Name:      dstName,
 		Namespace: dstNS,
 		OwnerKind: normalizeOwnerKind(string(metric["k8s_dst_owner_type"])),
 	}
-	protocol = string(metric["transport"])
-	port = string(metric["dst_port"])
-	return src, dst, protocol, port, MetricBytes, "", true
+	return mappedSample{
+		src:        src,
+		dst:        dst,
+		protocol:   string(metric["transport"]),
+		port:       string(metric["dst_port"]),
+		metricKind: MetricBytes,
+	}, true
 }
 
 func (beylaSource) edgeQuery(src, dst Workload, protocol, port string, cardinality PortCardinality) string {
