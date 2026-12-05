@@ -10,6 +10,7 @@ const elk = new ELK()
 
 export const NODE_WIDTH = 220
 export const NODE_HEIGHT = 72
+const NODE_SIZE: Size = { width: NODE_WIDTH, height: NODE_HEIGHT }
 
 // Workload box geometry. Must match .workload-node and its children in
 // App.css (padding, border, gap, fonts, line heights): each box's size is
@@ -276,6 +277,45 @@ function buildAdjacency(graph: Graph): Map<string, Set<string>> {
   return adjacency
 }
 
+// Room kept between a nudged node and its neighbours: half of ELK's
+// nodeNode spacing, so it reads as separate without drifting far.
+const NUDGE_CLEARANCE = 24
+const NUDGE_STEP = 16
+
+function collides(rect: Rect, others: Rect[]): boolean {
+  return others.some(
+    (o) =>
+      rect.x < o.x + o.width + NUDGE_CLEARANCE &&
+      o.x < rect.x + rect.width + NUDGE_CLEARANCE &&
+      rect.y < o.y + o.height + NUDGE_CLEARANCE &&
+      o.y < rect.y + rect.height + NUDGE_CLEARANCE,
+  )
+}
+
+// The closest point to `pos` on a NUDGE_STEP grid where a box of `size`
+// stays clear of `others`. Searches square rings outward until no further
+// ring can hold a closer point; ties keep the first point found, so the
+// result is deterministic.
+function nearestFreeSpot(pos: { x: number; y: number }, size: Size, others: Rect[]): { x: number; y: number } {
+  if (!collides({ ...pos, ...size }, others)) return pos
+  let best = pos
+  let bestDistance = Infinity
+  for (let ring = 1; ring * NUDGE_STEP < bestDistance; ring++) {
+    const offsets: [number, number][] = []
+    for (let i = -ring; i <= ring; i++) offsets.push([i, -ring], [i, ring])
+    for (let j = -ring + 1; j < ring; j++) offsets.push([-ring, j], [ring, j])
+    for (const [i, j] of offsets) {
+      const distance = Math.hypot(i, j) * NUDGE_STEP
+      if (distance >= bestDistance) continue
+      const candidate = { x: pos.x + i * NUDGE_STEP, y: pos.y + j * NUDGE_STEP }
+      if (collides({ ...candidate, ...size }, others)) continue
+      best = candidate
+      bestDistance = distance
+    }
+  }
+  return best
+}
+
 // Reconciles a fresh ELK layout with previously known node positions so
 // dragging a node (issue #43) sticks across refreshes: nodes with a known
 // position keep it exactly; brand-new nodes are anchored at the same
@@ -285,11 +325,14 @@ function buildAdjacency(graph: Graph): Map<string, Set<string>> {
 // placeNodes). A new node with no path to any known node — including every
 // node, the very first time layout ever runs, when nothing is known yet —
 // can't be anchored, so it's stacked below everything else instead of
-// guessing at a meaningless offset.
-function reconcilePositions(
+// guessing at a meaningless offset. Either way a new node is then nudged to
+// the nearest free spot (nearestFreeSpot), since its anchor ignores where
+// the user has since dragged everything else (issue #73).
+export function reconcilePositions(
   graph: Graph,
   autoPositions: Map<string, { x: number; y: number }>,
   knownPositions: NodePositionMap,
+  sizes: Map<string, Size>,
 ): Map<string, { x: number; y: number }> {
   const final = new Map<string, { x: number; y: number }>()
 
@@ -306,6 +349,10 @@ function reconcilePositions(
   }
 
   const adjacency = buildAdjacency(graph)
+  const place = (id: string, pos: { x: number; y: number }) => {
+    const others = Array.from(final, ([other, p]) => ({ ...p, ...(sizes.get(other) ?? NODE_SIZE) }))
+    final.set(id, nearestFreeSpot(pos, sizes.get(id) ?? NODE_SIZE, others))
+  }
 
   let progress = true
   while (progress && pending.size > 0) {
@@ -323,7 +370,7 @@ function reconcilePositions(
         dx += neighborFinal.x - neighborAuto.x
         dy += neighborFinal.y - neighborAuto.y
       }
-      final.set(id, { x: auto.x + dx / positionedNeighbors.length, y: auto.y + dy / positionedNeighbors.length })
+      place(id, { x: auto.x + dx / positionedNeighbors.length, y: auto.y + dy / positionedNeighbors.length })
       pending.delete(id)
       progress = true
     }
@@ -337,7 +384,7 @@ function reconcilePositions(
     belowY += NODE_HEIGHT + BAND_GAP
     for (const id of pending) {
       const auto = autoPositions.get(id) ?? { x: 0, y: 0 }
-      final.set(id, { x: auto.x, y: belowY })
+      place(id, { x: auto.x, y: belowY })
       belowY += NODE_HEIGHT + BAND_GAP
     }
   }
@@ -469,7 +516,7 @@ export function finishLayout(
     })
   }
 
-  const positions = reconcilePositions(graph, autoPositions, knownPositions)
+  const positions = reconcilePositions(graph, autoPositions, knownPositions, sizes)
 
   // Each band is fitted to its workloads' final positions — the same fit
   // syncNamespaceBands applies live during a drag — so a band follows
