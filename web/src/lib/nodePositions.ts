@@ -143,3 +143,25 @@ export function saveEdgeRoutes(scopeKey: string, routes: Map<string, EdgeRoute>)
     // Without it, routes just fall back to the floating elbow sooner.
   }
 }
+
+// Not keyed by arrangement: collapsing is about namespaces, not band packing.
+const COLLAPSED_STORAGE_PREFIX = 'kubelynx.collapsedNamespaces.'
+
+export function loadCollapsedNamespaces(namespaceKey: string): Set<string> {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(`${COLLAPSED_STORAGE_PREFIX}${namespaceKey}`) ?? '[]')
+    return new Set(Array.isArray(parsed) ? parsed.filter((ns): ns is string => typeof ns === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+export function saveCollapsedNamespaces(namespaceKey: string, collapsed: ReadonlySet<string>): void {
+  try {
+    const key = `${COLLAPSED_STORAGE_PREFIX}${namespaceKey}`
+    if (collapsed.size === 0) localStorage.removeItem(key)
+    else localStorage.setItem(key, JSON.stringify([...collapsed].sort()))
+  } catch {
+    // Without it a reload just shows every namespace expanded.
+  }
+}

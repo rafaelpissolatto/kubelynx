@@ -1,10 +1,40 @@
+import { useContext } from 'react'
 import { Handle, Position, type NodeProps } from '@xyflow/react'
 import type { WorkloadNodeData } from '../lib/layout'
+import { isCollapsedNodeId } from '../lib/namespaceCollapse'
+import { NamespaceCollapseContext } from '../lib/namespaceCollapseContext'
 
 export type WorkloadNodeType = { data: WorkloadNodeData }
 
 export function WorkloadNode({ data }: NodeProps & WorkloadNodeType) {
   const { workload, ports } = data
+  const { collapsed, onToggle } = useContext(NamespaceCollapseContext)
+  const count = isCollapsedNodeId(workload.id) ? collapsed.get(workload.namespace) : undefined
+  if (count !== undefined) {
+    const countText = `${count} ${count === 1 ? 'workload' : 'workloads'}`
+    // Must keep workloadNodeSize's geometry for a box with a kind badge row.
+    return (
+      <div className="workload-node workload-node--collapsed" title={`Namespace ${workload.namespace}: ${countText}, collapsed`}>
+        <Handle type="target" position={Position.Left} className="workload-node__handle" />
+        <div className="workload-node__name">
+          {workload.namespace}
+          <span className="workload-node__compact-count"> · {countText}</span>
+        </div>
+        <div className="workload-node__collapsed-row">
+          <span className="workload-node__badge">{countText}</span>
+          <button
+            type="button"
+            className="workload-node__expand nodrag"
+            aria-label={`Expand namespace ${workload.namespace}`}
+            onClick={() => onToggle(workload.namespace)}
+          >
+            Expand
+          </button>
+        </div>
+        <Handle type="source" position={Position.Right} className="workload-node__handle" />
+      </div>
+    )
+  }
   return (
     <div className="workload-node">
       {/* Invisible — FloatingEdge (lib/floatingEdge.ts) computes each edge's

@@ -29,9 +29,25 @@ import {
   finishLayout,
   planLayout,
   syncNamespaceBands,
+  workloadPorts,
   type NamespaceBandData,
   type WorkloadNodeData,
 } from './lib/layout'
+import {
+  carryHiddenMembers,
+  collapseGraph,
+  focusNamespace,
+  isCollapsedNodeId,
+  isFocusedNamespace,
+  mergedFlowFor,
+  renderedFlowId,
+  renderedNodeId,
+  retainHiddenPositions,
+  seedCollapsedPositions,
+  toggleCollapsed,
+  type CollapsedView,
+} from './lib/namespaceCollapse'
+import { NamespaceCollapseContext, type NamespaceCollapseControls } from './lib/namespaceCollapseContext'
 import type { Size } from './lib/bandPacking'
 import { WorkloadNode } from './components/WorkloadNode'
 import { NamespaceBand } from './components/NamespaceBand'
@@ -76,6 +92,8 @@ import {
   loadBandShape,
   saveBandShape,
   positionScopeKey,
+  loadCollapsedNamespaces,
+  saveCollapsedNamespaces,
   type NodePositionMap,
 } from './lib/nodePositions'
 import { keepDraggedPositions } from './lib/dragRefresh'
@@ -123,7 +141,7 @@ type LoadState =
   | { status: 'loading' }
   | { status: 'error'; kind: ErrorKind; message: string }
   // fetchedAt drives the header's "updated Ns ago" (issue #74).
-  | { status: 'ready'; nodes: Node[]; edges: Edge[]; graph: Graph; fetchedAt: number }
+  | { status: 'ready'; nodes: Node[]; edges: Edge[]; graph: Graph; view: CollapsedView; fetchedAt: number }
 
 // `/` focuses search from anywhere except a place the user is typing.
 function isTextEntry(target: EventTarget | null): boolean {
@@ -170,19 +188,19 @@ function saveLayoutMemory(namespace: string, memory: LayoutMemory) {
   saveBandShape(namespace, memory.shapeKey)
 }
 
-async function loadTopology(
+async function layoutTopology(
+  graph: Graph,
   namespace: string,
-  protocol: ProtocolFilterValue,
-  source: SourceFilter,
   bandArrangement: BandArrangement,
   canvas: Size,
   memoryRef: { readonly current: LayoutMemory },
+  collapsed: ReadonlySet<string>,
 ) {
-  const graph = await fetchTopology(namespace, protocol, source)
+  const view = collapseGraph(graph, collapsed)
   // The shape on screen is preferred, so a refresh keeps the arrangement
   // (and with it the scope its positions are saved under) unless it has
   // become clearly worse for the canvas.
-  const plan = await planLayout(graph, bandArrangement, canvas, memoryRef.current.shapeKey)
+  const plan = await planLayout(view.graph, bandArrangement, canvas, memoryRef.current.shapeKey, workloadPorts(graph))
   // Read only now, so a drag dropped while this was in flight is laid out
   // where it was dropped rather than overwritten (issue #72).
   const memory = memoryRef.current
@@ -191,9 +209,32 @@ async function loadTopology(
   // the latest drags); any other scope is read from storage.
   const known =
     scope === memory.scope ? memory : { positions: loadNodePositions(scope), routes: loadEdgeRoutes(scope) }
-  const { nodes, edges, positions, routes } = finishLayout(plan, known.positions, known.routes)
-  const nextMemory: LayoutMemory = { scope, shapeKey: plan.shapeKey, positions: positionsToRecord(positions), routes }
-  return { nodes, edges, graph, fetchedAt: Date.now(), memory: nextMemory }
+  const { nodes, edges, positions, routes } = finishLayout(
+    plan,
+    seedCollapsedPositions(known.positions, graph, view),
+    known.routes,
+  )
+  const nextMemory: LayoutMemory = {
+    scope,
+    shapeKey: plan.shapeKey,
+    positions: retainHiddenPositions(known.positions, positionsToRecord(positions), graph, view),
+    routes,
+  }
+  return { nodes, edges, graph, view, memory: nextMemory }
+}
+
+async function loadTopology(
+  namespace: string,
+  protocol: ProtocolFilterValue,
+  source: SourceFilter,
+  bandArrangement: BandArrangement,
+  canvas: Size,
+  memoryRef: { readonly current: LayoutMemory },
+  collapsed: ReadonlySet<string>,
+) {
+  const graph = await fetchTopology(namespace, protocol, source)
+  const result = await layoutTopology(graph, namespace, bandArrangement, canvas, memoryRef, collapsed)
+  return { ...result, fetchedAt: Date.now() }
 }
 
 // Status codes TopologyHandler (internal/api/topology.go) responds with:
@@ -307,6 +348,8 @@ function App() {
   // edge keeps a route that still fits its persisted endpoints when ELK's
   // fresh one no longer does (selectRoutes in lib/layout.ts).
   const layoutMemoryRef = useRef<LayoutMemory>(EMPTY_LAYOUT_MEMORY)
+  // A layout run started under another collapsed set is discarded, not drawn.
+  const collapsedRef = useRef<ReadonlySet<string>>(new Set())
   // The graph pane: its size drives the 'auto' band shape (issue #81), and
   // it takes keyboard focus for panning and zooming.
   const canvasRef = useRef<HTMLElement>(null)
@@ -450,10 +493,12 @@ function App() {
     // lands on the same grid (and the positions dragged in it) unless the
     // canvas has changed enough to make another one clearly better.
     layoutMemoryRef.current = { ...EMPTY_LAYOUT_MEMORY, shapeKey: loadBandShape(namespaceParam) }
+    const collapsed = loadCollapsedNamespaces(namespaceParam)
+    collapsedRef.current = collapsed
 
-    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef)
+    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
       .then(({ memory, ...result }) => {
-        if (cancelled) return
+        if (cancelled || collapsedRef.current !== collapsed) return
         layoutMemoryRef.current = memory
         saveLayoutMemory(namespaceParam, memory)
         setState({ status: 'ready', ...result })
@@ -475,9 +520,10 @@ function App() {
   // (or namespace/protocol/band-arrangement-change-triggered) load.
   const refreshInBackground = useCallback(
     (cancelledRef: { current: boolean }) => {
-      loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef)
+      const collapsed = collapsedRef.current
+      loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
         .then(({ memory, ...result }) => {
-          if (cancelledRef.current) return
+          if (cancelledRef.current || collapsedRef.current !== collapsed) return
           layoutMemoryRef.current = memory
           saveLayoutMemory(namespaceParam, memory)
           setState((prev) => ({
@@ -516,8 +562,22 @@ function App() {
 
   const selectedFlow = useMemo(() => {
     if (state.status !== 'ready' || !selectedFlowId) return null
-    return state.graph.edges.find((flow) => flowId(flow) === selectedFlowId) ?? null
+    return (
+      state.graph.edges.find((flow) => flowId(flow) === selectedFlowId) ?? state.view.merged.get(selectedFlowId) ?? null
+    )
   }, [state, selectedFlowId])
+
+  const renderedSelection = useMemo(
+    () =>
+      state.status === 'ready'
+        ? {
+            workload: renderedNodeId(state.view, selectedWorkloadId),
+            flow: renderedFlowId(state.view, selectedFlowId),
+            merged: mergedFlowFor(state.view, selectedFlowId),
+          }
+        : { workload: selectedWorkloadId, flow: selectedFlowId, merged: null },
+    [state, selectedWorkloadId, selectedFlowId],
+  )
 
   const selectedWorkload = useMemo(() => {
     if (state.status !== 'ready' || !selectedWorkloadId) return null
@@ -529,8 +589,8 @@ function App() {
   // workloads appearing or disappearing on a background refresh.
   const emphasis = useMemo(() => {
     if (state.status !== 'ready') return null
-    return graphEmphasis(state.graph, searchQuery, selectedWorkloadId, selectedFlowId, focusMode)
-  }, [state, searchQuery, selectedWorkloadId, selectedFlowId, focusMode])
+    return graphEmphasis(state.view.graph, searchQuery, renderedSelection.workload, renderedSelection.flow, focusMode)
+  }, [state, searchQuery, renderedSelection, focusMode])
   const searchMatchIds = useMemo(() => new Set(emphasis?.matches ?? []), [emphasis])
 
   // React Flow's `selected` flag and the dim/match classes are derived here
@@ -561,17 +621,26 @@ function App() {
     () => (state.status === 'ready' ? hiddenFlowIds(state.graph.edges, displayOptions.lowTrafficCutoff) : new Set<string>()),
     [state, displayOptions.lowTrafficCutoff],
   )
+  // Merged edges rank as one flow here.
+  const hiddenEdges = useMemo(
+    () =>
+      state.status === 'ready' && state.view.graph !== state.graph
+        ? hiddenFlowIds(state.view.graph.edges, displayOptions.lowTrafficCutoff)
+        : hiddenFlows,
+    [state, hiddenFlows, displayOptions.lowTrafficCutoff],
+  )
 
   const renderedEdges = useMemo(() => {
     if (state.status !== 'ready') return []
     // The low-traffic cutoff (#76) removes edges first; emphasis (#77) then
     // dims what's left. A hidden flow that's selected is drawn anyway.
+    const selectedEdgeId = renderedSelection.flow
     const edges =
-      hiddenFlows.size === 0 ? state.edges : state.edges.filter((edge) => !hiddenFlows.has(edge.id) || edge.id === selectedFlowId)
+      hiddenEdges.size === 0 ? state.edges : state.edges.filter((edge) => !hiddenEdges.has(edge.id) || edge.id === selectedEdgeId)
     const litEdges = emphasis?.litEdges ?? null
     if (!litEdges) return edges
     return edges.map((edge) => {
-      if (edge.id === selectedFlowId) {
+      if (edge.id === selectedEdgeId) {
         return {
           ...edge,
           selected: true,
@@ -585,9 +654,9 @@ function App() {
       // visible on the graph. .is-dimmed sits on the edge's <g>, so the line, #79's chevron and
       // arrowhead, the label and the traffic dots all recede together.
       const dimmed = withClass(edge, litEdges.has(edge.id) ? undefined : 'is-dimmed')
-      return selectedFlowId ? { ...dimmed, selected: false } : dimmed
+      return selectedEdgeId ? { ...dimmed, selected: false } : dimmed
     })
-  }, [state, hiddenFlows, emphasis, selectedFlowId, accentColor])
+  }, [state, hiddenEdges, emphasis, renderedSelection, accentColor])
 
   const { edgeLabels, trafficAnimation, highlightPlaintext } = displayOptions
   const edgeDisplay = useMemo(
@@ -654,6 +723,7 @@ function App() {
   // (Enter/Space on a focused node), and #77's search (Enter) all go through
   // it. A selected flow survives only if it belongs to the new workload.
   function selectWorkload(id: string) {
+    if (isCollapsedNodeId(id)) return
     setSelectedWorkloadId(id)
     if (state.status !== 'ready') return
     setSelectedFlowId((prev) => {
@@ -672,7 +742,8 @@ function App() {
     toggleSelectedFlow(edge.id)
     // Clicking a flow elsewhere on the graph leaves the workload's panel;
     // one of its own flows keeps it open, with the flow detail beneath.
-    if (selectedWorkloadId && edge.source !== selectedWorkloadId && edge.target !== selectedWorkloadId) {
+    const workload = renderedSelection.workload
+    if (workload && edge.source !== workload && edge.target !== workload) {
       setSelectedWorkloadId(null)
     }
   }
@@ -809,7 +880,8 @@ function App() {
       }
     }
     const memory = layoutMemoryRef.current
-    layoutMemoryRef.current = { ...memory, positions: { ...memory.positions, ...positions } }
+    const moved = state.status === 'ready' ? carryHiddenMembers(memory.positions, positions, state.graph, state.view) : positions
+    layoutMemoryRef.current = { ...memory, positions: { ...memory.positions, ...moved } }
     saveLayoutMemory(namespaceParam, layoutMemoryRef.current)
   }
 
@@ -821,16 +893,40 @@ function App() {
   // window also re-fits the arrangement.
   function handleRearrange() {
     if (state.status !== 'ready') return
-    const { graph, fetchedAt } = state
+    const { graph, view, fetchedAt } = state
     if (layoutMemoryRef.current.scope) clearNodePositions(layoutMemoryRef.current.scope)
-    planLayout(graph, bandArrangement, canvasSize()).then((plan) => {
+    planLayout(view.graph, bandArrangement, canvasSize(), null, workloadPorts(graph)).then((plan) => {
       const scope = positionScopeKey(namespaceParam, plan.arrangementKey)
       clearNodePositions(scope)
       const { nodes, edges, positions, routes } = finishLayout(plan)
       layoutMemoryRef.current = { scope, shapeKey: plan.shapeKey, positions: positionsToRecord(positions), routes }
       saveLayoutMemory(namespaceParam, layoutMemoryRef.current)
-      setState({ status: 'ready', nodes, edges, graph, fetchedAt })
+      setState({ status: 'ready', nodes, edges, graph, view, fetchedAt })
     })
+  }
+
+  function handleCollapsedChange(next: ReadonlySet<string>) {
+    collapsedRef.current = next
+    saveCollapsedNamespaces(namespaceParam, next)
+    if (state.status !== 'ready') return
+    const { graph, fetchedAt } = state
+    layoutTopology(graph, namespaceParam, bandArrangement, canvasSize(), layoutMemoryRef, next).then(
+      ({ memory, ...result }) => {
+        if (collapsedRef.current !== next) return
+        layoutMemoryRef.current = memory
+        saveLayoutMemory(namespaceParam, memory)
+        setState({ status: 'ready', ...result, fetchedAt })
+      },
+    )
+  }
+
+  const graphNamespaces =
+    state.status === 'ready' ? Array.from(new Set(state.graph.nodes.map((n) => n.namespace))).sort() : []
+  const collapseControls: NamespaceCollapseControls = {
+    collapsed: state.status === 'ready' ? state.view.collapsed : new Map(),
+    isFocused: (namespace) => isFocusedNamespace(graphNamespaces, collapsedRef.current, namespace),
+    onToggle: (namespace) => handleCollapsedChange(toggleCollapsed(collapsedRef.current, namespace)),
+    onFocus: (namespace) => handleCollapsedChange(focusNamespace(graphNamespaces, collapsedRef.current, namespace)),
   }
 
   // Keyboard navigation on the focused canvas (issue #81, replacing the
@@ -972,43 +1068,45 @@ function App() {
           )}
           {hasGraph && (
             <EdgeDisplayContext.Provider value={edgeDisplay}>
-              <ReactFlow
-                nodes={renderedNodes}
-                edges={renderedEdges}
-                nodeTypes={nodeTypes}
-                edgeTypes={edgeTypes}
-                fitView
-                minZoom={stackedLayout ? STACKED_MIN_ZOOM : undefined}
-                proOptions={{ hideAttribution: true }}
-                selectNodesOnDrag={false}
-                onNodesChange={handleNodesChange}
-                onNodeDragStop={handleNodeDragStop}
-                onEdgeClick={handleEdgeClick}
-                onPaneClick={clearSelection}
-                onInit={setFlowInstance}
-              >
-                <Background color="var(--rf-background-dot)" />
-                <SemanticZoom target={canvasRef} />
-                <Controls showInteractive={false}>
-                  <ZoomReadout />
-                </Controls>
-                {displayOptions.minimap && (
-                  <MiniMap
-                    className="canvas-minimap"
-                    nodeClassName={minimapNodeClass}
-                    nodeBorderRadius={2}
-                    pannable
-                    zoomable
-                    ariaLabel="Minimap"
+              <NamespaceCollapseContext.Provider value={collapseControls}>
+                <ReactFlow
+                  nodes={renderedNodes}
+                  edges={renderedEdges}
+                  nodeTypes={nodeTypes}
+                  edgeTypes={edgeTypes}
+                  fitView
+                  minZoom={stackedLayout ? STACKED_MIN_ZOOM : undefined}
+                  proOptions={{ hideAttribution: true }}
+                  selectNodesOnDrag={false}
+                  onNodesChange={handleNodesChange}
+                  onNodeDragStop={handleNodeDragStop}
+                  onEdgeClick={handleEdgeClick}
+                  onPaneClick={clearSelection}
+                  onInit={setFlowInstance}
+                >
+                  <Background color="var(--rf-background-dot)" />
+                  <SemanticZoom target={canvasRef} />
+                  <Controls showInteractive={false}>
+                    <ZoomReadout />
+                  </Controls>
+                  {displayOptions.minimap && (
+                    <MiniMap
+                      className="canvas-minimap"
+                      nodeClassName={minimapNodeClass}
+                      nodeBorderRadius={2}
+                      pannable
+                      zoomable
+                      ariaLabel="Minimap"
+                    />
+                  )}
+                  <SecurityLegend
+                    styles={securityLegendStyles}
+                    errorSeverities={errorLegendRows}
+                    errorThresholds={errorThresholds}
+                    defaultOpen={!stackedLayout}
                   />
-                )}
-                <SecurityLegend
-                  styles={securityLegendStyles}
-                  errorSeverities={errorLegendRows}
-                  errorThresholds={errorThresholds}
-                  defaultOpen={!stackedLayout}
-                />
-              </ReactFlow>
+                </ReactFlow>
+              </NamespaceCollapseContext.Provider>
             </EdgeDisplayContext.Provider>
           )}
         </main>
@@ -1042,6 +1140,28 @@ function App() {
               onFocusModeChange={handleFocusModeChange}
               onClose={() => setSelectedWorkloadId(null)}
             />
+          ) : renderedSelection.merged ? (
+            <>
+              <div className="flows-merged">
+                <span
+                  className="flows-merged__title"
+                  title={`${renderedSelection.merged.source} → ${renderedSelection.merged.target}`}
+                >
+                  Merged edge · {renderedSelection.merged.underlying.length} flows
+                </span>
+                <button type="button" className="flows-merged__all" onClick={() => setSelectedFlowId(null)}>
+                  Show all flows
+                </button>
+              </div>
+              <FlowsTable
+                flows={renderedSelection.merged.underlying}
+                hiddenIds={hiddenFlows}
+                selectedId={selectedFlowId}
+                onSelect={toggleSelectedFlow}
+                source={source}
+                errorThresholds={errorThresholds}
+              />
+            </>
           ) : (
             <FlowsTable
               flows={state.status === 'ready' ? state.graph.edges : []}
