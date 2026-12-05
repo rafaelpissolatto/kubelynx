@@ -430,13 +430,14 @@ export type LayoutPlan = {
 // `canvas` is the graph pane's size in screen pixels; 'auto' picks the band
 // shape that fits it best (resolveBandShape). `preferredShape` is the shape
 // currently on screen, kept on a refresh unless it has become clearly worse.
+// A collapsed view passes the fetched graph's ports: merged edges lose some.
 export async function planLayout(
   graph: Graph,
   bandArrangement: BandArrangement,
   canvas: Size,
   preferredShape: string | null = null,
+  ports: Map<string, string[]> = workloadPorts(graph),
 ): Promise<LayoutPlan> {
-  const ports = workloadPorts(graph)
   const sizes = workloadSizes(graph, ports)
   const namespaces = Array.from(new Set(graph.nodes.map((n) => n.namespace))).sort()
 

@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import type { Flow } from '../lib/topology'
+import { collapseGraph } from '../lib/namespaceCollapse'
 import { FlowsTable } from './FlowsTable'
 import { FlowDetailPanel } from './FlowDetailPanel'
 
@@ -141,5 +142,26 @@ describe('FlowDetailPanel errors', () => {
   it('shows nothing about errors for a TCP or Beyla flow', () => {
     render(<FlowDetailPanel flow={errorFlows[0]} />)
     expect(screen.queryByText(/Errors/)).not.toBeInTheDocument()
+  })
+})
+
+describe('FlowDetailPanel merged edge errors', () => {
+  it('shows the summed error breakdown of a merged edge, with no single query', () => {
+    const graph = {
+      nodes: ['healthy', 'flaky', 'broken', 'backend'].map((name) => ({
+        id: `mesh-backend/${name}`,
+        name,
+        namespace: 'mesh-backend',
+        ownerKind: 'Deployment',
+      })),
+      edges: errorFlows.slice(1).map((f) => ({ ...f, source: 'web/frontend' })),
+    }
+    graph.nodes.push({ id: 'web/frontend', name: 'frontend', namespace: 'web', ownerKind: 'Deployment' })
+    const [merged] = collapseGraph(graph, new Set(['mesh-backend'])).graph.edges
+    render(<FlowDetailPanel flow={merged} />)
+    expect(screen.getByText('Errors: 1.20/s (1.9 %)')).toBeInTheDocument()
+    const rows = within(screen.getByRole('list', { name: 'Responses by outcome' })).getAllByRole('listitem')
+    expect(rows.map((row) => row.textContent)).toEqual(['2xx63 req/s', '5xx0.2 req/s', 'gRPC error1.0 req/s'])
+    expect(screen.getByText(/Select one of its flows above/)).toBeInTheDocument()
   })
 })

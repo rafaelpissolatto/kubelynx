@@ -40,6 +40,7 @@ You run Beyla yourself. To keep its flow metrics from growing a new Prometheus s
 - **Live topology.** Workloads are grouped into namespace bands. Traffic shows as moving dots along edges, and inbound ports appear as badges on each workload.
 - **Filters.** Pick one or more namespaces, or narrow the graph to HTTP, gRPC or TCP traffic.
 - **Layout.** Choose vertical, horizontal or automatic band arrangement. Dragged positions are remembered; **Rearrange** resets them.
+- **Collapse namespaces.** Collapse a namespace band into one node showing its workload count, with its edges merged per peer and metric, or **Focus** one namespace to collapse all the others. Selecting a merged edge lists the flows it stands for.
 - **Flows table.** Search flows by source or destination. Selecting one shows the PromQL query behind it.
 - **Refresh and theme.** Pause and resume live refresh, and switch between dark, light or system themes.
 - **Bounded cardinality.** TCP ports outside a known-ports allowlist, and UDP ports other than 53, are grouped into a single `multiple` flow.

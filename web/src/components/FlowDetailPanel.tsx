@@ -3,6 +3,7 @@ import { formatRate } from '../lib/format'
 import { mtlsDescription, mtlsStatusText, securityGlyphVariant } from '../lib/flowSecurity'
 import { errorPercentText, errorRateText, outcomeRows } from '../lib/flowErrors'
 import { SecurityIcon } from './SecurityGlyph'
+import { isMergedFlow } from '../lib/namespaceCollapse'
 
 interface FlowDetailPanelProps {
   flow: Flow | null
@@ -29,8 +30,10 @@ export function FlowDetailPanel({ flow }: FlowDetailPanelProps) {
         {flow.source} → {flow.target}
       </div>
       <div className="flow-detail__meta">
-        {[flow.protocol, flow.port].filter(Boolean).join(' · ') || 'unknown protocol/port'} ·{' '}
-        {formatRate(flow.rate, flow.metric)}
+        {isMergedFlow(flow)
+          ? `${flow.underlying.length} ${flow.underlying.length === 1 ? 'flow' : 'flows'} merged`
+          : [flow.protocol, flow.port].filter(Boolean).join(' · ') || 'unknown protocol/port'}{' '}
+        · {formatRate(flow.rate, flow.metric)}
       </div>
       {mtls !== null && (
         <div className="flow-detail__security" title={mtlsDescription(flow) ?? undefined}>
@@ -53,7 +56,11 @@ export function FlowDetailPanel({ flow }: FlowDetailPanelProps) {
           </ul>
         </div>
       )}
-      <pre className="flow-detail__query">{flow.query}</pre>
+      {isMergedFlow(flow) ? (
+        <p className="flow-detail__note">Select one of its flows above to see the PromQL query behind it.</p>
+      ) : (
+        <pre className="flow-detail__query">{flow.query}</pre>
+      )}
     </div>
   )
 }

@@ -1717,6 +1717,14 @@ details[open] > .security-legend__summary {
   position: absolute;
   inset: 0 0 auto 0;
   height: 32px;
+  /* Name on the left, collapse/focus (issue #78) on the right; the name
+     gives way first. */
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 0 12px;
+  box-sizing: border-box;
   border-radius: 10px 10px 0 0;
   pointer-events: all;
   cursor: grab;
@@ -1731,10 +1739,8 @@ details[open] > .security-legend__summary {
 }
 
 .namespace-band__label {
-  position: absolute;
-  top: 8px;
-  left: 12px;
-  max-width: calc(100% - 24px);
+  flex: 0 1 auto;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1744,5 +1750,126 @@ details[open] > .security-legend__summary {
   font-weight: 600;
   letter-spacing: 0.02em;
   text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+/* Collapse / Focus (issue #78): text buttons at the band title's right,
+   quieter than header controls so the namespace name still leads. Sized
+   like the label, so they stay usable when zoomed out; on a band too narrow
+   for both at that size, the name wins and the buttons are clipped. */
+.namespace-band__actions {
+  flex: 0 10000 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  gap: 2px;
+  margin-top: -3px;
+}
+
+.namespace-band__action,
+.workload-node__expand {
+  flex: none;
+  font: inherit;
+  font-size: calc(11px / min(var(--zoom, 1), 1));
+  line-height: 1.6;
+  color: var(--text-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 0 6px;
+  cursor: pointer;
+}
+
+.namespace-band__action:hover,
+.workload-node__expand:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.namespace-band__action[aria-pressed='true'] {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.namespace-band__action:focus-visible,
+.workload-node__expand:focus-visible,
+.flows-merged__all:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.app__canvas[data-namespace-bands='hidden'] .namespace-band__actions {
+  visibility: hidden;
+}
+
+/* A collapsed namespace's node: a workload box's geometry (see the note on
+   .workload-node), with a dashed border marking it as a whole namespace. */
+.workload-node--collapsed {
+  border-style: dashed;
+}
+
+.workload-node__collapsed-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 16px;
+}
+
+.workload-node__expand {
+  font-size: 10px;
+  line-height: 14px;
+  border-color: var(--border-strong);
+}
+
+.workload-node__compact-count {
+  display: none;
+  color: var(--text-muted);
+}
+
+.app__canvas[data-detail='compact'] .workload-node__collapsed-row {
+  display: none;
+}
+
+.app__canvas[data-detail='compact'] .workload-node__compact-count {
+  display: inline;
+}
+
+/* The flows panel while a merged edge is selected: what it lists, and the
+   way back to every flow. */
+.flows-merged {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px 6px 12px;
+  font-size: 12px;
+  background: var(--surface-deep);
+  border-bottom: 1px solid var(--border);
+}
+
+.flows-merged__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flows-merged__all {
+  flex: none;
+  font: inherit;
+  color: var(--text-muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 6px;
+  cursor: pointer;
+}
+
+.flows-merged__all:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.flow-detail__note {
+  margin: 0;
   color: var(--text-muted);
 }

@@ -54,7 +54,9 @@ export interface Graph {
 // valid Kubernetes names) that can't contain "->" or "|", but revisit this
 // if either field ever becomes a less-constrained string.
 export function flowId(flow: Flow): string {
-  return `${flow.source}->${flow.target}|${flow.protocol ?? ''}|${flow.port ?? ''}`
+  const id = `${flow.source}->${flow.target}|${flow.protocol ?? ''}|${flow.port ?? ''}`
+  // Merged edges exist once per metric between the same two nodes.
+  return 'underlying' in flow ? `${id}|${flow.metric}` : id
 }
 
 // ProtocolFilter is one of the values /api/protocols returns and
