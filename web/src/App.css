@@ -800,6 +800,81 @@ body,
   }
 }
 
+/* The Overview/Graph tab bar sits under the header, one row tall. */
+.app__tabbar {
+  display: flex;
+  flex: none;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.app__tabs {
+  display: flex;
+  gap: 2px;
+}
+
+.app__tab {
+  appearance: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 9px 12px;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+
+.app__tab:hover {
+  color: var(--text);
+}
+
+.app__tab[aria-selected='true'] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+
+.app__tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
+/* The tab panels stack in one flexible box; the active one takes the
+   remaining height. `hidden` must beat the `display: flex` below. */
+.app__panels {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.app__panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.app__panel[hidden] {
+  display: none;
+}
+
+.app__panel--overview {
+  overflow-y: auto;
+}
+
+.app__panel--overview:focus {
+  outline: none;
+}
+
+.app__panel--overview:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
 .app__body {
   display: flex;
   flex: 1;
@@ -1944,4 +2019,251 @@ details[open] > .security-legend__summary {
 .flow-detail__note {
   margin: 0;
   color: var(--text-muted);
+}
+
+/* Cluster-wide Overview tab. The panel scrolls; its content is capped to a
+   readable column so the stat cards and charts don't stretch on wide
+   screens (issue #122). */
+.overview {
+  flex: 1;
+}
+
+.overview__inner {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+
+.overview__header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.overview__title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.overview__subtitle {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.overview__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+.overview__status--error {
+  flex-wrap: wrap;
+  color: var(--danger);
+}
+
+.overview__stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+
+.overview__stat {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.overview__stat-label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.overview__stat-value {
+  margin: 6px 0 0;
+  font-size: 22px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.overview__note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+/* Traffic history charts: one figure per series from /api/timeseries. */
+.traffic-charts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.traffic-charts__heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.traffic-charts__heading h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.traffic-charts__window {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.traffic-charts__status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.traffic-charts__status--error {
+  flex-wrap: wrap;
+  color: var(--danger);
+}
+
+.traffic-charts__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+}
+
+.chart {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.chart__caption {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chart__title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.chart__unit {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.chart__plot {
+  display: flex;
+  flex-direction: column;
+}
+
+.chart__max {
+  align-self: flex-end;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__svg {
+  display: block;
+  width: 100%;
+  height: 120px;
+  overflow: visible;
+}
+
+.chart__grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart__area {
+  fill: var(--accent);
+  opacity: 0.12;
+}
+
+.chart__line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.chart__xaxis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__summary,
+.chart__empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.chart__data summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.chart__data table {
+  width: 100%;
+  margin-top: 8px;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart__data th,
+.chart__data td {
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+}
+
+@media (max-width: 560px) {
+  .overview__inner {
+    padding: 16px 12px 32px;
+  }
+
+  .overview__title {
+    font-size: 18px;
+  }
+
+  .app__tabbar {
+    padding: 0 12px;
+  }
 }

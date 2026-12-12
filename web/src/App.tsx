@@ -79,6 +79,11 @@ import {
   type ProblemKind,
 } from './lib/flowProblems'
 import { IssuesSummary } from './components/IssuesSummary'
+import { OverviewPage } from './components/OverviewPage'
+import { ViewTabs } from './components/ViewTabs'
+import type { OverviewState } from './lib/overview'
+import { viewPanelId, viewTabId, type ViewTab } from './lib/tabs'
+import { useDocumentVisible } from './lib/useDocumentVisible'
 import {
   clampFlowsPanelWidth,
   isStackedLayout,
@@ -302,6 +307,20 @@ function App() {
     return new URLSearchParams(window.location.search).get('source') || ''
   })
   const [state, setState] = useState<LoadState>({ status: 'loading' })
+  // The top-level view: Graph keeps the pre-tabs experience (and is the
+  // default), Overview is the cluster-wide summary. Tab state is component
+  // state only — no URL, per issue #124's exclusion.
+  const [activeTab, setActiveTab] = useState<ViewTab>('graph')
+  // Overview's own cluster-wide topology response (namespace = the "all"
+  // sentinel), fetched only while the Overview tab is active so the two tabs
+  // never poll in parallel.
+  const [overview, setOverview] = useState<OverviewState>({ status: 'loading' })
+  const [overviewRetryToken, setOverviewRetryToken] = useState(0)
+  // Overview can't fetch without the "all" sentinel and a source, so a failed
+  // /api/namespaces or /api/sources is its error too, retried from there.
+  const [namespacesError, setNamespacesError] = useState<string | null>(null)
+  const [sourcesError, setSourcesError] = useState<string | null>(null)
+  const [metadataRetryToken, setMetadataRetryToken] = useState(0)
   // Identifies the flow selected in either the table or the graph — see
   // flowId — so the two stay in sync no matter which one triggered it.
   const [selectedFlowId, setSelectedFlowId] = useState<string | null>(null)
@@ -369,6 +388,13 @@ function App() {
   // edge keeps a route that still fits its persisted endpoints when ELK's
   // fresh one no longer does (selectRoutes in lib/layout.ts).
   const layoutMemoryRef = useRef<LayoutMemory>(EMPTY_LAYOUT_MEMORY)
+  // The scope the Graph tab is showing ready, so switching to Overview and
+  // back can refresh in place instead of discarding the selection and
+  // layout. Cleared while a full load is in flight or after it failed, so
+  // returning to a scope never reuses another scope's layout memory.
+  const graphLoadedKey = useRef<string | null>(null)
+  // Same idea for the Overview tab's cluster-wide response.
+  const overviewLoadedKey = useRef<string | null>(null)
   // A layout run started under another collapsed set is discarded, not drawn.
   const collapsedRef = useRef<ReadonlySet<string>>(new Set())
   // The graph pane: its size drives the 'auto' band shape (issue #81), and
@@ -465,12 +491,13 @@ function App() {
       })
       .catch((err: unknown) => {
         console.error('failed to load namespaces', err)
+        if (!cancelled) setNamespacesError(err instanceof Error ? err.message : 'Failed to load namespaces')
       })
 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [metadataRetryToken])
 
   useEffect(() => {
     let cancelled = false
@@ -502,12 +529,13 @@ function App() {
       })
       .catch((err: unknown) => {
         console.error('failed to load sources', err)
+        if (!cancelled) setSourcesError(err instanceof Error ? err.message : 'Failed to load sources')
       })
 
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [metadataRetryToken])
 
   const namespaceParam = selectedNamespaces.join(',')
 
@@ -519,39 +547,6 @@ function App() {
       ? { width: rect.width, height: rect.height }
       : { width: window.innerWidth, height: window.innerHeight }
   }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    setState({ status: 'loading' })
-    setSelectedFlowId(null)
-    setSelectedWorkloadId(null)
-    // Persisted positions are per namespace scope *and* (resolved) band
-    // arrangement (see positionScopeKey), so switching arrangement re-lays
-    // out (issue #51); loadTopology reads them for whichever scope applies.
-    // The shape this scope was last shown in is preferred, so a reload
-    // lands on the same grid (and the positions dragged in it) unless the
-    // canvas has changed enough to make another one clearly better.
-    layoutMemoryRef.current = { ...EMPTY_LAYOUT_MEMORY, shapeKey: loadBandShape(namespaceParam) }
-    const collapsed = loadCollapsedNamespaces(namespaceParam)
-    collapsedRef.current = collapsed
-
-    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
-      .then(({ memory, ...result }) => {
-        if (cancelled || collapsedRef.current !== collapsed) return
-        layoutMemoryRef.current = memory
-        saveLayoutMemory(namespaceParam, memory)
-        setState({ status: 'ready', ...result })
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setState({ status: 'error', ...classifyTopologyError(err) })
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [namespaceParam, protocol, source, bandArrangement, canvasSize])
 
   // A failed background refresh doesn't replace the last-rendered graph with
   // an error screen — it just logs and leaves the graph as-is; the
@@ -578,21 +573,139 @@ function App() {
     [namespaceParam, protocol, source, bandArrangement, canvasSize],
   )
 
-  // Polls /api/topology on refreshIntervalMs while not paused, updating the
-  // rendered graph in place without disturbing the current LoadState —
-  // separate from the effect above so toggling `paused` never re-triggers
-  // the initial loading transition and the last-rendered graph stays put.
+  // Identifies the Graph tab's loaded view. A background refresh keeps the
+  // same key; a namespace/protocol/source/band change (or the first load)
+  // gets a full one.
+  const graphScopeKey = `${namespaceParam}|${protocol}|${source}|${bandArrangement}`
+
   useEffect(() => {
-    if (paused) return
+    if (activeTab !== 'graph') return
+    // The Graph tab stays mounted (hidden) while Overview shows, so its
+    // state, selection and layout survive the switch. The same scope only
+    // needs a quiet refresh on return; a scope changed while Overview was
+    // showing needs a fresh load.
+    if (graphLoadedKey.current === graphScopeKey) {
+      refreshInBackground({ current: false })
+      return
+    }
+
+    let cancelled = false
+    graphLoadedKey.current = null
+    setState({ status: 'loading' })
+    setSelectedFlowId(null)
+    setSelectedWorkloadId(null)
+    // Persisted positions are per namespace scope *and* (resolved) band
+    // arrangement (see positionScopeKey), so switching arrangement re-lays
+    // out (issue #51); loadTopology reads them for whichever scope applies.
+    // The shape this scope was last shown in is preferred, so a reload
+    // lands on the same grid (and the positions dragged in it) unless the
+    // canvas has changed enough to make another one clearly better.
+    layoutMemoryRef.current = { ...EMPTY_LAYOUT_MEMORY, shapeKey: loadBandShape(namespaceParam) }
+    const collapsed = loadCollapsedNamespaces(namespaceParam)
+    collapsedRef.current = collapsed
+
+    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
+      .then(({ memory, ...result }) => {
+        if (cancelled || collapsedRef.current !== collapsed) return
+        layoutMemoryRef.current = memory
+        saveLayoutMemory(namespaceParam, memory)
+        graphLoadedKey.current = graphScopeKey
+        setState({ status: 'ready', ...result })
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setState({ status: 'error', ...classifyTopologyError(err) })
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [activeTab, graphScopeKey, namespaceParam, protocol, source, bandArrangement, canvasSize, refreshInBackground])
+
+  const documentVisible = useDocumentVisible()
+  const wasVisibleRef = useRef(documentVisible)
+
+  // Polls /api/topology on refreshIntervalMs while the Graph tab is active,
+  // not paused and the browser tab is visible (refreshing at once when it
+  // comes back), updating the rendered graph in place without disturbing
+  // the current LoadState — separate from the effect above so toggling
+  // `paused` never re-triggers the initial loading transition and the
+  // last-rendered graph stays put. Switching to Overview stops this loop, so
+  // only one tab polls at a time.
+  useEffect(() => {
+    const resumed = documentVisible && !wasVisibleRef.current
+    wasVisibleRef.current = documentVisible
+    if (activeTab !== 'graph' || paused || !documentVisible) return
 
     const cancelledRef = { current: false }
+    if (resumed && graphLoadedKey.current === graphScopeKey) refreshInBackground(cancelledRef)
     const id = setInterval(() => refreshInBackground(cancelledRef), refreshIntervalMs)
 
     return () => {
       cancelledRef.current = true
       clearInterval(id)
     }
-  }, [refreshIntervalMs, paused, refreshInBackground])
+  }, [activeTab, refreshIntervalMs, paused, documentVisible, graphScopeKey, refreshInBackground])
+
+  // Overview's cluster-wide fetch: the same /api/topology response, with the
+  // "all namespaces" sentinel and no protocol scoping, only while the
+  // Overview tab is active. Like the graph's refresh, a failed background
+  // poll keeps the last numbers instead of replacing them with an error.
+  const overviewScopeKey = `${source}|${allNamespacesValue ?? ''}`
+
+  useEffect(() => {
+    if (activeTab !== 'overview' || !allNamespacesValue || !source || !documentVisible) return
+
+    let cancelled = false
+    const allNamespaces = allNamespacesValue
+    const fullLoad = overviewLoadedKey.current !== overviewScopeKey
+    if (fullLoad) {
+      overviewLoadedKey.current = null
+      setOverview({ status: 'loading' })
+    }
+
+    async function load(background: boolean) {
+      try {
+        const graph = await fetchTopology(allNamespaces, 'all', source)
+        if (cancelled) return
+        overviewLoadedKey.current = overviewScopeKey
+        setOverview({ status: 'ready', graph, fetchedAt: Date.now() })
+      } catch (err: unknown) {
+        if (cancelled) return
+        if (background) {
+          console.error('background cluster overview refresh failed', err)
+          return
+        }
+        setOverview({
+          status: 'error',
+          message: err instanceof Error ? err.message : 'Failed to load the cluster overview',
+        })
+      }
+    }
+
+    load(!fullLoad)
+    if (paused) {
+      return () => {
+        cancelled = true
+      }
+    }
+
+    const id = setInterval(() => load(true), refreshIntervalMs)
+    return () => {
+      cancelled = true
+      clearInterval(id)
+    }
+  }, [
+    activeTab,
+    allNamespacesValue,
+    documentVisible,
+    overviewScopeKey,
+    overviewRetryToken,
+    paused,
+    refreshIntervalMs,
+    source,
+  ])
 
   const summary = useMemo(() => {
     if (state.status !== 'ready') return null
@@ -842,7 +955,7 @@ function App() {
   const hasSelection = selectedWorkloadId !== null || selectedFlowId !== null
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (event.defaultPrevented) return
+      if (activeTab !== 'graph' || event.defaultPrevented) return
       if (event.key === 'Escape') {
         if (searchQuery) {
           setSearchQuery('')
@@ -866,7 +979,7 @@ function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [clearSelection, searchQuery, hasSelection, displayOptions, handleDisplayOptionsChange])
+  }, [activeTab, clearSelection, searchQuery, hasSelection, displayOptions, handleDisplayOptionsChange])
 
   // Conservative by construction: while /api/namespaces hasn't resolved yet
   // (or failed), this stays false, so a zero-node topology result renders as
@@ -919,11 +1032,26 @@ function App() {
 
   function handleTogglePause() {
     if (paused) {
-      // Resuming restarts the polling loop — refresh right away rather than
-      // leaving the user staring at a stale graph until the next tick.
-      refreshInBackground({ current: false })
+      // Resuming restarts the active tab's polling loop — refresh right away
+      // rather than leaving the user staring at stale data until the next
+      // tick. Overview's own effect re-runs on the paused change; only the
+      // graph needs this explicit refresh, which also re-runs its layout.
+      if (activeTab === 'graph') refreshInBackground({ current: false })
     }
     setPaused((p) => !p)
+  }
+
+  const overviewBlockedBy = namespacesError ?? (source ? null : sourcesError)
+  const overviewView: OverviewState = overviewBlockedBy ? { status: 'error', message: overviewBlockedBy } : overview
+
+  function handleOverviewRetry() {
+    if (overviewBlockedBy) {
+      setNamespacesError(null)
+      setSourcesError(null)
+      setMetadataRetryToken((token) => token + 1)
+      return
+    }
+    setOverviewRetryToken((token) => token + 1)
   }
 
   // Keeps drags smooth (React Flow's own drag interaction needs position
@@ -1065,48 +1193,60 @@ function App() {
           <span className="app__brand-name">KubeLynx</span>
         </span>
         <div className="app__zone app__zone--scope" role="group" aria-label="Data scope">
-          <NamespaceMultiSelect
-            namespaces={namespaces}
-            allValue={allNamespacesValue}
-            warnThreshold={namespaceWarnThreshold}
-            selected={selectedNamespaces}
-            onChange={setSelectedNamespaces}
-          />
+          {activeTab === 'graph' && (
+            <NamespaceMultiSelect
+              namespaces={namespaces}
+              allValue={allNamespacesValue}
+              warnThreshold={namespaceWarnThreshold}
+              selected={selectedNamespaces}
+              onChange={setSelectedNamespaces}
+            />
+          )}
           <SourceSelector sources={sources} selected={source} onChange={setSource} />
-          <ProtocolFilter protocols={protocols} selected={protocol} onChange={setProtocol} />
+          {activeTab === 'graph' && (
+            <ProtocolFilter protocols={protocols} selected={protocol} onChange={setProtocol} />
+          )}
         </div>
-        <div className="app__zone app__zone--search" role="search">
-          <WorkloadSearch
-            inputRef={searchInputRef}
-            query={searchQuery}
-            onQueryChange={handleSearchQueryChange}
-            matchCount={emphasis?.matches.length ?? 0}
-            currentIndex={searchCurrentIndex}
-            onStep={stepSearch}
-          />
-        </div>
+        {activeTab === 'graph' && (
+          <div className="app__zone app__zone--search" role="search">
+            <WorkloadSearch
+              inputRef={searchInputRef}
+              query={searchQuery}
+              onQueryChange={handleSearchQueryChange}
+              matchCount={emphasis?.matches.length ?? 0}
+              currentIndex={searchCurrentIndex}
+              onStep={stepSearch}
+            />
+          </div>
+        )}
         {/* Quiet status line: what the current scope returned. */}
-        <span className="app__summary">
-          {summary && (
+        {activeTab === 'graph' && (
+          <span className="app__summary">
+            {summary && (
+              <>
+                {summary}
+                {state.status === 'ready' && state.graph.edges.length > 0 && (
+                  <IssuesSummary summary={issues} active={activeProblemFilter} onToggle={toggleProblemFilter} />
+                )}
+              </>
+            )}
+          </span>
+        )}
+        <div className="app__zone app__zone--view" role="group" aria-label="View">
+          {activeTab === 'graph' && (
             <>
-              {summary}
-              {state.status === 'ready' && state.graph.edges.length > 0 && (
-                <IssuesSummary summary={issues} active={activeProblemFilter} onToggle={toggleProblemFilter} />
-              )}
+              <DisplayMenu options={displayOptions} onChange={handleDisplayOptionsChange} />
+              <button
+                type="button"
+                className="header-control"
+                onClick={handleRearrange}
+                disabled={state.status !== 'ready'}
+                title="Discard manually-placed positions and re-run auto-layout"
+              >
+                Rearrange
+              </button>
             </>
           )}
-        </span>
-        <div className="app__zone app__zone--view" role="group" aria-label="View">
-          <DisplayMenu options={displayOptions} onChange={handleDisplayOptionsChange} />
-          <button
-            type="button"
-            className="header-control"
-            onClick={handleRearrange}
-            disabled={state.status !== 'ready'}
-            title="Discard manually-placed positions and re-run auto-layout"
-          >
-            Rearrange
-          </button>
           <button
             type="button"
             className="header-control app__pause-toggle"
@@ -1116,7 +1256,18 @@ function App() {
           >
             {paused ? 'Resume' : 'Pause'}
           </button>
-          <RefreshStatus updatedAt={state.status === 'ready' ? state.fetchedAt : null} paused={paused} />
+          <RefreshStatus
+            updatedAt={
+              activeTab === 'overview'
+                ? overview.status === 'ready'
+                  ? overview.fetchedAt
+                  : null
+                : state.status === 'ready'
+                  ? state.fetchedAt
+                  : null
+            }
+            paused={paused}
+          />
         </div>
         <div className="app__zone app__zone--settings">
           <SettingsMenu
@@ -1127,187 +1278,221 @@ function App() {
           />
         </div>
       </header>
-      {/* Stacked below STACKED_LAYOUT_MAX_WIDTH (#97): canvas on top at full
-          width, flows panel below it; App.css keys off data-layout. */}
-      <div className="app__body" data-layout={stackedLayout ? 'stacked' : 'side-by-side'}>
-        <main
-          ref={canvasRef}
-          className="app__canvas"
-          data-namespace-bands={displayOptions.namespaceBands ? 'shown' : 'hidden'}
-          // Focusable only while there's a graph to navigate.
-          tabIndex={hasGraph ? 0 : undefined}
-          aria-label={hasGraph ? 'Topology graph' : undefined}
-          aria-keyshortcuts={hasGraph ? 'ArrowUp ArrowDown ArrowLeft ArrowRight + - 0' : undefined}
-          onKeyDown={hasGraph ? handleCanvasKeyDown : undefined}
-          onPointerDown={hasGraph ? handleCanvasPointerDown : undefined}
+      <div className="app__tabbar">
+        <ViewTabs active={activeTab} onChange={setActiveTab} />
+      </div>
+      <div className="app__panels">
+        <section
+          className="app__panel app__panel--overview"
+          role="tabpanel"
+          id={viewPanelId('overview')}
+          aria-labelledby={viewTabId('overview')}
+          tabIndex={0}
+          hidden={activeTab !== 'overview'}
         >
-          <div className="app__notice" role="status">
-            {problemsNoticeAt !== null && 'No problem flows right now'}
-          </div>
-          {state.status === 'loading' && (
-            <div className="app__status app__status--loading">
-              <span className="app__spinner" aria-hidden="true" />
-              <span>Loading topology…</span>
-            </div>
-          )}
-          {state.status === 'error' && state.kind === 'unreachable' && (
-            <div className="app__status app__status--error">
-              <strong>Prometheus unreachable.</strong> {state.message}
-            </div>
-          )}
-          {state.status === 'error' && state.kind === 'invalid' && (
-            <div className="app__status app__status--warning">{state.message}</div>
-          )}
-          {state.status === 'error' && state.kind === 'unknown' && (
-            <div className="app__status app__status--error">{state.message}</div>
-          )}
-          {state.status === 'ready' && state.nodes.length === 0 && noTrafficEverObserved && (
-            <div className="app__status app__status--warning">
-              <strong>No traffic data found.</strong> Prometheus has no{' '}
-              <code>beyla_network_flow_bytes_total</code> series at all — check that Beyla's
-              network metrics feature is enabled and exporting the k8s_src/dst_namespace and
-              k8s_src/dst_owner_name attributes KubeLynx relies on.
-            </div>
-          )}
-          {state.status === 'ready' && state.nodes.length === 0 && !noTrafficEverObserved && (
-            <div className="app__status">
-              No workload traffic observed in "{selectedNamespaces.join(', ')}" yet.
-            </div>
-          )}
-          {hasGraph && (
-            <EdgeDisplayContext.Provider value={edgeDisplay}>
-              <NamespaceCollapseContext.Provider value={collapseControls}>
-                <ReactFlow
-                  nodes={renderedNodes}
-                  edges={renderedEdges}
-                  nodeTypes={nodeTypes}
-                  edgeTypes={edgeTypes}
-                  fitView
-                  minZoom={stackedLayout ? STACKED_MIN_ZOOM : undefined}
-                  proOptions={{ hideAttribution: true }}
-                  selectNodesOnDrag={false}
-                  onNodesChange={handleNodesChange}
-                  onNodeDragStop={handleNodeDragStop}
-                  onEdgeClick={handleEdgeClick}
-                  onPaneClick={clearSelection}
-                  onInit={setFlowInstance}
-                >
-                  <Background color="var(--rf-background-dot)" />
-                  <SemanticZoom target={canvasRef} />
-                  <Controls showInteractive={false}>
-                    <ZoomReadout />
-                  </Controls>
-                  {displayOptions.minimap && (
-                    <MiniMap
-                      className="canvas-minimap"
-                      nodeClassName={minimapNodeClass}
-                      nodeBorderRadius={2}
-                      pannable
-                      zoomable
-                      ariaLabel="Minimap"
-                    />
-                  )}
-                  <SecurityLegend
-                    styles={securityLegendStyles}
-                    errorSeverities={errorLegendRows}
-                    errorThresholds={errorThresholds}
-                    defaultOpen={!stackedLayout}
-                  />
-                </ReactFlow>
-              </NamespaceCollapseContext.Provider>
-            </EdgeDisplayContext.Provider>
-          )}
-        </main>
-        {!stackedLayout && (
-          <div
-            className="app__flows-resize-handle"
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize flows panel"
-            aria-valuenow={flowsPanelWidth}
-            aria-valuemin={MIN_FLOWS_PANEL_WIDTH}
-            aria-valuemax={MAX_FLOWS_PANEL_WIDTH}
-            tabIndex={0}
-            onMouseDown={handleResizeStart}
-            onKeyDown={handleResizeKeyDown}
-          />
-        )}
-        <aside
-          className="app__flows-panel"
-          style={stackedLayout ? undefined : { width: flowsPanelWidth }}
-        >
-          {selectedWorkloadId ? (
-            <WorkloadPanel
-              workloadId={selectedWorkloadId}
-              workload={selectedWorkload}
-              flows={state.status === 'ready' ? state.graph.edges : []}
-              source={source}
-              selectedFlowId={selectedFlowId}
-              onSelectFlow={toggleSelectedFlow}
-              focusMode={focusMode}
-              onFocusModeChange={handleFocusModeChange}
-              focusDepth={focusDepth}
-              onFocusDepthChange={handleFocusDepthChange}
-              focusCounts={
-                emphasis?.focus
-                  ? { callers: emphasis.focus.callers.size, dependencies: emphasis.focus.dependencies.size }
-                  : null
-              }
-              onClose={() => setSelectedWorkloadId(null)}
-            />
-          ) : renderedSelection.merged ? (
-            <>
-              <div className="flows-merged">
-                <span
-                  className="flows-merged__title"
-                  title={`${renderedSelection.merged.source} → ${renderedSelection.merged.target}`}
-                >
-                  Merged edge · {renderedSelection.merged.underlying.length} flows
-                </span>
-                <button type="button" className="flows-merged__all" onClick={() => setSelectedFlowId(null)}>
-                  Show all flows
-                </button>
-              </div>
-              <FlowsTable
-                flows={renderedSelection.merged.underlying}
-                hiddenIds={hiddenFlows}
-                selectedId={selectedFlowId}
-                onSelect={toggleSelectedFlow}
-                source={source}
-                errorThresholds={errorThresholds}
-              />
-            </>
-          ) : problemFlows && activeProblemFilter ? (
-            <>
-              <div className="flows-merged">
-                <span className="flows-merged__title">
-                  {PROBLEM_FILTER_TITLES[activeProblemFilter]} · {problemFlows.length}
-                </span>
-                <button type="button" className="flows-merged__all" onClick={() => setProblemFilter(null)}>
-                  Show all flows
-                </button>
-              </div>
-              <FlowsTable
-                flows={problemFlows}
-                hiddenIds={new Set(problemFlows.map(flowId).filter((id) => hiddenFlows.has(id)))}
-                selectedId={selectedFlowId}
-                onSelect={toggleSelectedFlow}
-                source={source}
-                errorThresholds={errorThresholds}
-              />
-            </>
-          ) : (
-            <FlowsTable
-              flows={state.status === 'ready' ? state.graph.edges : []}
-              hiddenIds={hiddenFlows}
-              selectedId={selectedFlowId}
-              onSelect={toggleSelectedFlow}
+          {activeTab === 'overview' && (
+            <OverviewPage
+              state={overviewView}
               source={source}
               errorThresholds={errorThresholds}
+              refreshIntervalMs={refreshIntervalMs}
+              paused={paused}
+              onRetry={handleOverviewRetry}
             />
           )}
-          <FlowDetailPanel flow={selectedFlow} />
-        </aside>
+        </section>
+        {/* Stacked below STACKED_LAYOUT_MAX_WIDTH (#97): canvas on top at full
+            width, flows panel below it; App.css keys off data-layout. Kept
+            mounted (hidden) while Overview shows so selection, layout and
+            the graph's own state survive a tab switch. */}
+        <section
+          className="app__panel app__panel--graph"
+          role="tabpanel"
+          id={viewPanelId('graph')}
+          aria-labelledby={viewTabId('graph')}
+          hidden={activeTab !== 'graph'}
+        >
+          <div className="app__body" data-layout={stackedLayout ? 'stacked' : 'side-by-side'}>
+            <main
+              ref={canvasRef}
+              className="app__canvas"
+              data-namespace-bands={displayOptions.namespaceBands ? 'shown' : 'hidden'}
+              // Focusable only while there's a graph to navigate.
+              tabIndex={hasGraph ? 0 : undefined}
+              aria-label={hasGraph ? 'Topology graph' : undefined}
+              aria-keyshortcuts={hasGraph ? 'ArrowUp ArrowDown ArrowLeft ArrowRight + - 0' : undefined}
+              onKeyDown={hasGraph ? handleCanvasKeyDown : undefined}
+              onPointerDown={hasGraph ? handleCanvasPointerDown : undefined}
+            >
+              <div className="app__notice" role="status">
+                {problemsNoticeAt !== null && 'No problem flows right now'}
+              </div>
+              {state.status === 'loading' && (
+                <div className="app__status app__status--loading">
+                  <span className="app__spinner" aria-hidden="true" />
+                  <span>Loading topology…</span>
+                </div>
+              )}
+              {state.status === 'error' && state.kind === 'unreachable' && (
+                <div className="app__status app__status--error">
+                  <strong>Prometheus unreachable.</strong> {state.message}
+                </div>
+              )}
+              {state.status === 'error' && state.kind === 'invalid' && (
+                <div className="app__status app__status--warning">{state.message}</div>
+              )}
+              {state.status === 'error' && state.kind === 'unknown' && (
+                <div className="app__status app__status--error">{state.message}</div>
+              )}
+              {state.status === 'ready' && state.nodes.length === 0 && noTrafficEverObserved && (
+                <div className="app__status app__status--warning">
+                  <strong>No traffic data found.</strong> Prometheus has no{' '}
+                  <code>beyla_network_flow_bytes_total</code> series at all — check that Beyla's
+                  network metrics feature is enabled and exporting the k8s_src/dst_namespace and
+                  k8s_src/dst_owner_name attributes KubeLynx relies on.
+                </div>
+              )}
+              {state.status === 'ready' && state.nodes.length === 0 && !noTrafficEverObserved && (
+                <div className="app__status">
+                  No workload traffic observed in "{selectedNamespaces.join(', ')}" yet.
+                </div>
+              )}
+              {hasGraph && (
+                <EdgeDisplayContext.Provider value={edgeDisplay}>
+                  <NamespaceCollapseContext.Provider value={collapseControls}>
+                    <ReactFlow
+                      nodes={renderedNodes}
+                      edges={renderedEdges}
+                      nodeTypes={nodeTypes}
+                      edgeTypes={edgeTypes}
+                      fitView
+                      minZoom={stackedLayout ? STACKED_MIN_ZOOM : undefined}
+                      proOptions={{ hideAttribution: true }}
+                      selectNodesOnDrag={false}
+                      onNodesChange={handleNodesChange}
+                      onNodeDragStop={handleNodeDragStop}
+                      onEdgeClick={handleEdgeClick}
+                      onPaneClick={clearSelection}
+                      onInit={setFlowInstance}
+                    >
+                      <Background color="var(--rf-background-dot)" />
+                      <SemanticZoom target={canvasRef} />
+                      <Controls showInteractive={false}>
+                        <ZoomReadout />
+                      </Controls>
+                      {displayOptions.minimap && (
+                        <MiniMap
+                          className="canvas-minimap"
+                          nodeClassName={minimapNodeClass}
+                          nodeBorderRadius={2}
+                          pannable
+                          zoomable
+                          ariaLabel="Minimap"
+                        />
+                      )}
+                      <SecurityLegend
+                        styles={securityLegendStyles}
+                        errorSeverities={errorLegendRows}
+                        errorThresholds={errorThresholds}
+                        defaultOpen={!stackedLayout}
+                      />
+                    </ReactFlow>
+                  </NamespaceCollapseContext.Provider>
+                </EdgeDisplayContext.Provider>
+              )}
+            </main>
+            {!stackedLayout && (
+              <div
+                className="app__flows-resize-handle"
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize flows panel"
+                aria-valuenow={flowsPanelWidth}
+                aria-valuemin={MIN_FLOWS_PANEL_WIDTH}
+                aria-valuemax={MAX_FLOWS_PANEL_WIDTH}
+                tabIndex={0}
+                onMouseDown={handleResizeStart}
+                onKeyDown={handleResizeKeyDown}
+              />
+            )}
+            <aside
+              className="app__flows-panel"
+              style={stackedLayout ? undefined : { width: flowsPanelWidth }}
+            >
+              {selectedWorkloadId ? (
+                <WorkloadPanel
+                  workloadId={selectedWorkloadId}
+                  workload={selectedWorkload}
+                  flows={state.status === 'ready' ? state.graph.edges : []}
+                  source={source}
+                  selectedFlowId={selectedFlowId}
+                  onSelectFlow={toggleSelectedFlow}
+                  focusMode={focusMode}
+                  onFocusModeChange={handleFocusModeChange}
+                  focusDepth={focusDepth}
+                  onFocusDepthChange={handleFocusDepthChange}
+                  focusCounts={
+                    emphasis?.focus
+                      ? { callers: emphasis.focus.callers.size, dependencies: emphasis.focus.dependencies.size }
+                      : null
+                  }
+                  onClose={() => setSelectedWorkloadId(null)}
+                />
+              ) : renderedSelection.merged ? (
+                <>
+                  <div className="flows-merged">
+                    <span
+                      className="flows-merged__title"
+                      title={`${renderedSelection.merged.source} → ${renderedSelection.merged.target}`}
+                    >
+                      Merged edge · {renderedSelection.merged.underlying.length} flows
+                    </span>
+                    <button type="button" className="flows-merged__all" onClick={() => setSelectedFlowId(null)}>
+                      Show all flows
+                    </button>
+                  </div>
+                  <FlowsTable
+                    flows={renderedSelection.merged.underlying}
+                    hiddenIds={hiddenFlows}
+                    selectedId={selectedFlowId}
+                    onSelect={toggleSelectedFlow}
+                    source={source}
+                    errorThresholds={errorThresholds}
+                  />
+                </>
+              ) : problemFlows && activeProblemFilter ? (
+                <>
+                  <div className="flows-merged">
+                    <span className="flows-merged__title">
+                      {PROBLEM_FILTER_TITLES[activeProblemFilter]} · {problemFlows.length}
+                    </span>
+                    <button type="button" className="flows-merged__all" onClick={() => setProblemFilter(null)}>
+                      Show all flows
+                    </button>
+                  </div>
+                  <FlowsTable
+                    flows={problemFlows}
+                    hiddenIds={new Set(problemFlows.map(flowId).filter((id) => hiddenFlows.has(id)))}
+                    selectedId={selectedFlowId}
+                    onSelect={toggleSelectedFlow}
+                    source={source}
+                    errorThresholds={errorThresholds}
+                  />
+                </>
+              ) : (
+                <FlowsTable
+                  flows={state.status === 'ready' ? state.graph.edges : []}
+                  hiddenIds={hiddenFlows}
+                  selectedId={selectedFlowId}
+                  onSelect={toggleSelectedFlow}
+                  source={source}
+                  errorThresholds={errorThresholds}
+                />
+              )}
+              <FlowDetailPanel flow={selectedFlow} />
+            </aside>
+          </div>
+        </section>
       </div>
     </div>
   )
