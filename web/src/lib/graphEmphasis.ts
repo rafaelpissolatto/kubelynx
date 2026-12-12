@@ -1,5 +1,5 @@
 import { flowId, type Graph } from './topology'
-import { touchesWorkload, workloadNeighborhood } from './workloadSelection'
+import { DEFAULT_FOCUS_DEPTH, focusReach, type FocusDepth, type FocusReach } from './reachability'
 
 // Which nodes and edges stay at full strength (issue #77). The single source
 // of dimming for the graph: search, focus mode (#77), a selected flow (#75)
@@ -15,6 +15,9 @@ export interface GraphEmphasis {
   // Workload IDs matching the search query, in graph order; empty when the
   // query is empty or nothing matches.
   matches: string[]
+  // The focus walk around the selected workload whenever focus mode is on,
+  // even while search outranks it, so the panel's counts stay put.
+  focus: FocusReach | null
 }
 
 // Case-insensitive substring match on the workload ID, which is
@@ -29,13 +32,12 @@ export function searchMatches(graph: Graph, query: string): string[] {
 // Precedence, highest first:
 //  - nodes: an active search (its matches, plus the selected workload so its
 //    ring is never greyed out), else focus mode around the selected workload
-//    (its one-hop neighborhood), else the problems view (the endpoints of
-//    problem flows, plus the selected workload and the selected flow's
-//    endpoints), else nothing dimmed.
+//    (its callers and dependencies to the chosen depth), else the problems
+//    view (the endpoints of problem flows, plus the selected workload and the
+//    selected flow's endpoints), else nothing dimmed.
 //  - edges: a selected flow (only it), else an active search (edges between
-//    two lit workloads), else focus mode (edges touching the selected
-//    workload), else the problems view (the problem flows), else nothing
-//    dimmed.
+//    two lit workloads), else focus mode (edges on the walked paths), else the
+//    problems view (the problem flows), else nothing dimmed.
 // Search wins over focus so Enter can step through matches — selecting each
 // one — without the neighborhood swallowing the other matches; clearing the
 // search (Escape) then reveals the focus view of whatever was landed on.
@@ -50,17 +52,19 @@ export function graphEmphasis(
   selectedFlowId: string | null,
   focusMode: boolean,
   problemFlowIds: ReadonlySet<string> | null = null,
+  focusDepth: FocusDepth = DEFAULT_FOCUS_DEPTH,
 ): GraphEmphasis {
   const matches = searchMatches(graph, query)
   const searching = query.trim() !== ''
   const showingProblems = problemFlowIds !== null && problemFlowIds.size > 0
+  const focus = focusMode && selectedWorkloadId ? focusReach(graph.edges, selectedWorkloadId, focusDepth) : null
 
   let litNodes: Set<string> | null = null
   if (searching) {
     litNodes = new Set(matches)
     if (selectedWorkloadId) litNodes.add(selectedWorkloadId)
-  } else if (focusMode && selectedWorkloadId) {
-    litNodes = workloadNeighborhood(graph.edges, selectedWorkloadId)
+  } else if (focus) {
+    litNodes = focus.nodes
   } else if (showingProblems) {
     litNodes = new Set()
     for (const flow of graph.edges) {
@@ -81,14 +85,13 @@ export function graphEmphasis(
     litEdges = new Set(
       graph.edges.filter((flow) => lit.has(flow.source) && lit.has(flow.target)).map(flowId),
     )
-  } else if (focusMode && selectedWorkloadId) {
-    const id = selectedWorkloadId
-    litEdges = new Set(graph.edges.filter((flow) => touchesWorkload(flow, id)).map(flowId))
+  } else if (focus) {
+    litEdges = focus.edges
   } else if (showingProblems) {
     litEdges = new Set(problemFlowIds)
   }
 
-  return { litNodes, litEdges, matches }
+  return { litNodes, litEdges, matches, focus }
 }
 
 const FOCUS_MODE_STORAGE_KEY = 'kubelynx.focusMode'

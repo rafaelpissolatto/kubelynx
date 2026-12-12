@@ -35,7 +35,7 @@ interface ChoiceProps<T> {
 
 // The same segmented control the bar and Settings use (aria-pressed chips in
 // one bordered track), generic over the choice type.
-function Choice<T extends string | number | boolean>({ label, choices, selected, text, onChange }: ChoiceProps<T>) {
+export function Choice<T extends string | number | boolean>({ label, choices, selected, text, onChange }: ChoiceProps<T>) {
   return (
     <div className="display-choice" role="group" aria-label={label}>
       {choices.map((choice) => (

@@ -62,6 +62,8 @@ import { RefreshStatus } from './components/RefreshStatus'
 import { WorkloadPanel } from './components/WorkloadPanel'
 import { touchesWorkload } from './lib/workloadSelection'
 import { graphEmphasis, loadFocusMode, saveFocusMode } from './lib/graphEmphasis'
+import { loadFocusDepth, saveFocusDepth } from './lib/focusDepth'
+import type { FocusDepth } from './lib/reachability'
 import { WorkloadSearch } from './components/WorkloadSearch'
 import { SemanticZoom, ZoomReadout } from './components/ZoomControls'
 import { canvasKeyAction } from './lib/canvasKeys'
@@ -316,9 +318,10 @@ function App() {
   const [searchQuery, setSearchQuery] = useState('')
   const [searchCursor, setSearchCursor] = useState<string | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  // One-hop focus mode (issue #77) around the selected workload; on by
-  // default, toggled from the Workload panel.
+  // Focus mode (issue #77) around the selected workload; on by default,
+  // toggled from the Workload panel along with its caller/dependency depth.
   const [focusMode, setFocusMode] = useState(loadFocusMode)
+  const [focusDepth, setFocusDepth] = useState(loadFocusDepth)
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance | null>(null)
   // The backend's --refresh-interval (see the /api/config effect below) sets
   // the default; ?refreshInterval=<ms> overrides it, same convention as
@@ -657,8 +660,9 @@ function App() {
       renderedSelection.flow,
       focusMode,
       problemEdgeIds,
+      focusDepth,
     )
-  }, [state, searchQuery, renderedSelection, focusMode, problemEdgeIds])
+  }, [state, searchQuery, renderedSelection, focusMode, problemEdgeIds, focusDepth])
   const searchMatchIds = useMemo(() => new Set(emphasis?.matches ?? []), [emphasis])
 
   // React Flow's `selected` flag and the dim/match classes are derived here
@@ -780,6 +784,11 @@ function App() {
   function handleFocusModeChange(on: boolean) {
     setFocusMode(on)
     saveFocusMode(on)
+  }
+
+  function handleFocusDepthChange(depth: FocusDepth) {
+    setFocusDepth(depth)
+    saveFocusDepth(depth)
   }
 
   // Filtering by a count shows the full flows table, so it closes a workload
@@ -1237,6 +1246,13 @@ function App() {
               onSelectFlow={toggleSelectedFlow}
               focusMode={focusMode}
               onFocusModeChange={handleFocusModeChange}
+              focusDepth={focusDepth}
+              onFocusDepthChange={handleFocusDepthChange}
+              focusCounts={
+                emphasis?.focus
+                  ? { callers: emphasis.focus.callers.size, dependencies: emphasis.focus.dependencies.size }
+                  : null
+              }
               onClose={() => setSelectedWorkloadId(null)}
             />
           ) : renderedSelection.merged ? (
