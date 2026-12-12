@@ -1355,6 +1355,23 @@ body,
   white-space: nowrap;
 }
 
+.workload-panel__focus-depth {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.workload-panel__depths {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 6px 12px;
+  padding: 0 12px;
+}
+
+.workload-panel__depth-label {
+  color: var(--text-muted);
+}
+
 .workload-panel__peers {
   list-style: none;
   margin: 0;

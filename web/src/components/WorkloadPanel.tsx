@@ -2,6 +2,8 @@ import { useId } from 'react'
 import { flowId, type Flow, type Workload } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { rateTotals, splitWorkloadId, workloadFlows } from '../lib/workloadSelection'
+import { HOP_DEPTHS, type FocusDepth, type HopDepth } from '../lib/reachability'
+import { Choice } from './DisplayMenu'
 
 interface WorkloadPanelProps {
   workloadId: string
@@ -13,10 +15,14 @@ interface WorkloadPanelProps {
   source: string
   selectedFlowId: string | null
   onSelectFlow: (id: string) => void
-  // One-hop focus mode (issue #77): whether the graph dims everything outside
-  // this workload's direct neighborhood.
+  // Focus mode (issue #77): whether the graph dims everything outside this
+  // workload's callers and dependencies, walked to focusDepth.
   focusMode: boolean
   onFocusModeChange: (on: boolean) => void
+  focusDepth: FocusDepth
+  onFocusDepthChange: (depth: FocusDepth) => void
+  // How many workloads the walk lit in each direction; null with focus off.
+  focusCounts: { callers: number; dependencies: number } | null
   onClose: () => void
 }
 
@@ -31,6 +37,9 @@ export function WorkloadPanel({
   onSelectFlow,
   focusMode,
   onFocusModeChange,
+  focusDepth,
+  onFocusDepthChange,
+  focusCounts,
   onClose,
 }: WorkloadPanelProps) {
   const headingId = useId()
@@ -47,7 +56,7 @@ export function WorkloadPanel({
           type="button"
           className="workload-panel__focus"
           aria-pressed={focusMode}
-          title={focusMode ? 'Show the whole graph at full strength' : 'Dim everything but this workload and its direct peers'}
+          title={focusMode ? 'Show the whole graph at full strength' : 'Dim everything but this workload, its callers and its dependencies'}
           onClick={() => onFocusModeChange(!focusMode)}
         >
           <span className="workload-panel__focus-box" aria-hidden="true" />
@@ -75,6 +84,9 @@ export function WorkloadPanel({
       </div>
       {workload ? (
         <>
+          {focusMode && (
+            <FocusDepthControls depth={focusDepth} counts={focusCounts} onChange={onFocusDepthChange} />
+          )}
           <PeerList
             title="Inbound"
             flows={inbound}
@@ -98,6 +110,52 @@ export function WorkloadPanel({
           workload. It stays selected and reappears here if its traffic resumes.
         </p>
       )}
+    </section>
+  )
+}
+
+const HOP_DEPTH_TEXT: Record<HopDepth, string> = { 1: '1 hop', 2: '2 hops', all: 'All' }
+const hopDepthText = (depth: HopDepth) => HOP_DEPTH_TEXT[depth]
+
+interface FocusDepthControlsProps {
+  depth: FocusDepth
+  counts: { callers: number; dependencies: number } | null
+  onChange: (depth: FocusDepth) => void
+}
+
+function FocusDepthControls({ depth, counts, onChange }: FocusDepthControlsProps) {
+  const headingId = useId()
+
+  return (
+    <section className="workload-panel__section workload-panel__focus-depth" aria-labelledby={headingId}>
+      <div className="workload-panel__section-head">
+        <h3 className="workload-panel__section-title" id={headingId}>
+          Focus depth
+        </h3>
+        {counts && (
+          <span className="workload-panel__totals" title="Workloads lit in each direction">
+            {`Callers: ${counts.callers} · Dependencies: ${counts.dependencies}`}
+          </span>
+        )}
+      </div>
+      <div className="workload-panel__depths">
+        <span className="workload-panel__depth-label">Callers</span>
+        <Choice
+          label="Caller depth"
+          choices={HOP_DEPTHS}
+          selected={depth.upstream}
+          text={hopDepthText}
+          onChange={(upstream) => onChange({ ...depth, upstream })}
+        />
+        <span className="workload-panel__depth-label">Dependencies</span>
+        <Choice
+          label="Dependency depth"
+          choices={HOP_DEPTHS}
+          selected={depth.downstream}
+          text={hopDepthText}
+          onChange={(downstream) => onChange({ ...depth, downstream })}
+        />
+      </div>
     </section>
   )
 }
