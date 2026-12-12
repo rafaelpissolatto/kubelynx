@@ -2,10 +2,11 @@ import { flowId, type Graph } from './topology'
 import { touchesWorkload, workloadNeighborhood } from './workloadSelection'
 
 // Which nodes and edges stay at full strength (issue #77). The single source
-// of dimming for the graph: search, focus mode (#77) and a selected flow
-// (#75) all feed in here, and App turns the answer into one CSS class
-// (.is-dimmed, opacity only) — never a relayout, never a position or route
-// write, so nothing here can disturb lib/nodePositions.ts or lib/edgeRoute.ts.
+// of dimming for the graph: search, focus mode (#77), a selected flow (#75)
+// and Display ▾ → Show only problems all feed in here, and App turns the
+// answer into one CSS class (.is-dimmed, opacity only) — never a relayout,
+// never a position or route write, so nothing here can disturb
+// lib/nodePositions.ts or lib/edgeRoute.ts.
 //
 // A null set means "nothing of that kind is dimmed".
 export interface GraphEmphasis {
@@ -28,22 +29,31 @@ export function searchMatches(graph: Graph, query: string): string[] {
 // Precedence, highest first:
 //  - nodes: an active search (its matches, plus the selected workload so its
 //    ring is never greyed out), else focus mode around the selected workload
-//    (its one-hop neighborhood), else nothing dimmed.
+//    (its one-hop neighborhood), else the problems view (the endpoints of
+//    problem flows, plus the selected workload and the selected flow's
+//    endpoints), else nothing dimmed.
 //  - edges: a selected flow (only it), else an active search (edges between
 //    two lit workloads), else focus mode (edges touching the selected
-//    workload), else nothing dimmed.
+//    workload), else the problems view (the problem flows), else nothing
+//    dimmed.
 // Search wins over focus so Enter can step through matches — selecting each
 // one — without the neighborhood swallowing the other matches; clearing the
 // search (Escape) then reveals the focus view of whatever was landed on.
+// The problems view is a standing mode rather than a deliberate step, so
+// everything narrower overrides it while active and it returns once they
+// clear. problemFlowIds is null while the view is off; an empty set (no
+// problems right now) dims nothing rather than the whole graph.
 export function graphEmphasis(
   graph: Graph,
   query: string,
   selectedWorkloadId: string | null,
   selectedFlowId: string | null,
   focusMode: boolean,
+  problemFlowIds: ReadonlySet<string> | null = null,
 ): GraphEmphasis {
   const matches = searchMatches(graph, query)
   const searching = query.trim() !== ''
+  const showingProblems = problemFlowIds !== null && problemFlowIds.size > 0
 
   let litNodes: Set<string> | null = null
   if (searching) {
@@ -51,6 +61,16 @@ export function graphEmphasis(
     if (selectedWorkloadId) litNodes.add(selectedWorkloadId)
   } else if (focusMode && selectedWorkloadId) {
     litNodes = workloadNeighborhood(graph.edges, selectedWorkloadId)
+  } else if (showingProblems) {
+    litNodes = new Set()
+    for (const flow of graph.edges) {
+      const id = flowId(flow)
+      if (problemFlowIds.has(id) || id === selectedFlowId) {
+        litNodes.add(flow.source)
+        litNodes.add(flow.target)
+      }
+    }
+    if (selectedWorkloadId) litNodes.add(selectedWorkloadId)
   }
 
   let litEdges: Set<string> | null = null
@@ -64,6 +84,8 @@ export function graphEmphasis(
   } else if (focusMode && selectedWorkloadId) {
     const id = selectedWorkloadId
     litEdges = new Set(graph.edges.filter((flow) => touchesWorkload(flow, id)).map(flowId))
+  } else if (showingProblems) {
+    litEdges = new Set(problemFlowIds)
   }
 
   return { litNodes, litEdges, matches }

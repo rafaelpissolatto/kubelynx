@@ -58,8 +58,8 @@ const onOffText = (on: boolean) => (on ? 'On' : 'Off')
 const showHideText = (show: boolean) => (show ? 'Show' : 'Hide')
 
 // How the graph is drawn (issue #76): edge labels, traffic animation,
-// low-traffic edges, namespace bands, the minimap (#81), and the plaintext
-// edge highlight (#90). Built on HeaderMenu exactly like SettingsMenu;
+// low-traffic edges, namespace bands, the minimap (#81), the plaintext
+// edge highlight (#90) and the problems view. Built on HeaderMenu exactly like SettingsMenu;
 // App.tsx persists every change.
 //
 // Like every other option here, "Highlight plaintext edges" is always
@@ -131,6 +131,18 @@ export function DisplayMenu({ options, onChange }: DisplayMenuProps) {
           selected={options.highlightPlaintext}
           text={onOffText}
           onChange={(on) => set('highlightPlaintext', on)}
+        />
+      </HeaderMenuSection>
+      <HeaderMenuSection
+        title="Show only problems"
+        hint="Dims everything but erroring and plaintext flows and their workloads. Press P to toggle."
+      >
+        <Choice
+          label="Show only problems"
+          choices={ON_OFF}
+          selected={options.problemsOnly}
+          text={onOffText}
+          onChange={(on) => set('problemsOnly', on)}
         />
       </HeaderMenuSection>
     </HeaderMenu>

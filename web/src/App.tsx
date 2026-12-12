@@ -70,6 +70,14 @@ import { SecurityLegend } from './components/SecurityLegend'
 import { legendStyles } from './lib/flowSecurity'
 import { DEFAULT_ERROR_THRESHOLDS, errorLegendSeverities, type ErrorThresholds } from './lib/flowErrors'
 import {
+  issuesSummary,
+  isProblemsViewKey,
+  matchesProblemFilter,
+  problemFlowIds,
+  type ProblemKind,
+} from './lib/flowProblems'
+import { IssuesSummary } from './components/IssuesSummary'
+import {
   clampFlowsPanelWidth,
   isStackedLayout,
   loadFlowsPanelWidth,
@@ -121,6 +129,12 @@ const STACKED_MIN_ZOOM = 0.1
 const SEARCH_JUMP_DURATION_MS = 300
 // Viewport animation for keyboard pan/zoom (0 under reduced motion).
 const CANVAS_KEY_DURATION_MS = 120
+const PROBLEMS_NOTICE_MS = 3000
+
+const PROBLEM_FILTER_TITLES: Record<ProblemKind, string> = {
+  erroring: 'Flows with errors',
+  plaintext: 'Plaintext or mixed mTLS flows',
+}
 
 const DEFAULT_NAMESPACE = 'default'
 const DEFAULT_PROTOCOL: ProtocolFilterValue = 'all'
@@ -343,6 +357,10 @@ function App() {
   // Display ▾ (issue #76): applied on top of the laid-out graph, never fed
   // into layout or the fetch, so changing one never re-runs either.
   const [displayOptions, setDisplayOptions] = useState<DisplayOptions>(loadDisplayOptions)
+  // The header count filtering the flows table, if any.
+  const [problemFilter, setProblemFilter] = useState<ProblemKind | null>(null)
+  // When "Show only problems" was last turned on with nothing to show.
+  const [problemsNoticeAt, setProblemsNoticeAt] = useState<number | null>(null)
   // Persisted positions and ELK routes (issues #43, #39) for the layout on
   // screen — see LayoutMemory. Routes are fed back into the next layout so an
   // edge keeps a route that still fits its persisted endpoints when ELK's
@@ -408,10 +426,28 @@ function App() {
     saveBandArrangement(next)
   }
 
-  function handleDisplayOptionsChange(next: DisplayOptions) {
-    setDisplayOptions(next)
-    saveDisplayOptions(next)
-  }
+  const handleDisplayOptionsChange = useCallback(
+    (next: DisplayOptions) => {
+      setDisplayOptions(next)
+      saveDisplayOptions(next)
+      if (!next.problemsOnly) {
+        setProblemsNoticeAt(null)
+      } else if (!displayOptions.problemsOnly) {
+        const problems =
+          state.status === 'ready'
+            ? problemFlowIds(state.view.graph.edges, errorThresholds, next.highlightPlaintext).size
+            : 0
+        setProblemsNoticeAt(problems === 0 ? Date.now() : null)
+      }
+    },
+    [displayOptions.problemsOnly, state, errorThresholds],
+  )
+
+  useEffect(() => {
+    if (problemsNoticeAt === null) return
+    const id = setTimeout(() => setProblemsNoticeAt(null), PROBLEMS_NOTICE_MS)
+    return () => clearTimeout(id)
+  }, [problemsNoticeAt])
 
   useEffect(() => {
     let cancelled = false
@@ -560,6 +596,31 @@ function App() {
     return `${state.graph.nodes.length} workloads · ${state.graph.edges.length} flows`
   }, [state])
 
+  const { edgeLabels, trafficAnimation, highlightPlaintext, problemsOnly } = displayOptions
+  // Counted over every flow (what the flows table lists), so a count and the
+  // table it filters always agree.
+  const issues = useMemo(
+    () => issuesSummary(state.status === 'ready' ? state.graph.edges : [], source, errorThresholds, highlightPlaintext),
+    [state, source, errorThresholds, highlightPlaintext],
+  )
+  // A count the source can't report (e.g. after switching to Beyla) no
+  // longer filters anything.
+  const activeProblemFilter = problemFilter && issues[problemFilter] !== null ? problemFilter : null
+  const problemFlows = useMemo(() => {
+    if (state.status !== 'ready' || !activeProblemFilter) return null
+    return state.graph.edges.filter((flow) =>
+      matchesProblemFilter(flow, activeProblemFilter, errorThresholds, highlightPlaintext),
+    )
+  }, [state, activeProblemFilter, errorThresholds, highlightPlaintext])
+  // Drawn edges, so merged edges are judged by their underlying flows.
+  const problemEdgeIds = useMemo(
+    () =>
+      problemsOnly && state.status === 'ready'
+        ? problemFlowIds(state.view.graph.edges, errorThresholds, highlightPlaintext)
+        : null,
+    [problemsOnly, state, errorThresholds, highlightPlaintext],
+  )
+
   const selectedFlow = useMemo(() => {
     if (state.status !== 'ready' || !selectedFlowId) return null
     return (
@@ -589,8 +650,15 @@ function App() {
   // workloads appearing or disappearing on a background refresh.
   const emphasis = useMemo(() => {
     if (state.status !== 'ready') return null
-    return graphEmphasis(state.view.graph, searchQuery, renderedSelection.workload, renderedSelection.flow, focusMode)
-  }, [state, searchQuery, renderedSelection, focusMode])
+    return graphEmphasis(
+      state.view.graph,
+      searchQuery,
+      renderedSelection.workload,
+      renderedSelection.flow,
+      focusMode,
+      problemEdgeIds,
+    )
+  }, [state, searchQuery, renderedSelection, focusMode, problemEdgeIds])
   const searchMatchIds = useMemo(() => new Set(emphasis?.matches ?? []), [emphasis])
 
   // React Flow's `selected` flag and the dim/match classes are derived here
@@ -658,7 +726,6 @@ function App() {
     })
   }, [state, hiddenEdges, emphasis, renderedSelection, accentColor])
 
-  const { edgeLabels, trafficAnimation, highlightPlaintext } = displayOptions
   const edgeDisplay = useMemo(
     () => ({ edgeLabels, trafficAnimation, highlightPlaintext, errorThresholds }),
     [edgeLabels, trafficAnimation, highlightPlaintext, errorThresholds],
@@ -715,6 +782,18 @@ function App() {
     saveFocusMode(on)
   }
 
+  // Filtering by a count shows the full flows table, so it closes a workload
+  // panel or merged-edge list that would otherwise stand in its place.
+  function toggleProblemFilter(kind: ProblemKind) {
+    if (activeProblemFilter === kind) {
+      setProblemFilter(null)
+      return
+    }
+    setProblemFilter(kind)
+    setSelectedWorkloadId(null)
+    if (renderedSelection.merged) setSelectedFlowId(null)
+  }
+
   function toggleSelectedFlow(id: string) {
     setSelectedFlowId((prev) => (prev === id ? null : id))
   }
@@ -749,7 +828,9 @@ function App() {
   }
 
   // Escape peels back one layer per press: the search first, then the
-  // selection. `/` jumps to search unless the user is already typing.
+  // selection, then a flows-table filter from the issues summary. `/` jumps
+  // to search and P toggles "Show only problems" unless the user is typing.
+  const hasSelection = selectedWorkloadId !== null || selectedFlowId !== null
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
       if (event.defaultPrevented) return
@@ -757,20 +838,26 @@ function App() {
         if (searchQuery) {
           setSearchQuery('')
           setSearchCursor(null)
-        } else {
+        } else if (hasSelection) {
           clearSelection()
+        } else {
+          setProblemFilter(null)
         }
         return
       }
-      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey && !isTextEntry(event.target)) {
+      if (isTextEntry(event.target)) return
+      if (event.key === '/' && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault()
         searchInputRef.current?.focus()
         searchInputRef.current?.select()
+      } else if (isProblemsViewKey(event)) {
+        event.preventDefault()
+        handleDisplayOptionsChange({ ...displayOptions, problemsOnly: !displayOptions.problemsOnly })
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [clearSelection, searchQuery])
+  }, [clearSelection, searchQuery, hasSelection, displayOptions, handleDisplayOptionsChange])
 
   // Conservative by construction: while /api/namespaces hasn't resolved yet
   // (or failed), this stays false, so a zero-node topology result renders as
@@ -990,7 +1077,16 @@ function App() {
           />
         </div>
         {/* Quiet status line: what the current scope returned. */}
-        <span className="app__summary">{summary}</span>
+        <span className="app__summary">
+          {summary && (
+            <>
+              {summary}
+              {state.status === 'ready' && state.graph.edges.length > 0 && (
+                <IssuesSummary summary={issues} active={activeProblemFilter} onToggle={toggleProblemFilter} />
+              )}
+            </>
+          )}
+        </span>
         <div className="app__zone app__zone--view" role="group" aria-label="View">
           <DisplayMenu options={displayOptions} onChange={handleDisplayOptionsChange} />
           <button
@@ -1036,6 +1132,9 @@ function App() {
           onKeyDown={hasGraph ? handleCanvasKeyDown : undefined}
           onPointerDown={hasGraph ? handleCanvasPointerDown : undefined}
         >
+          <div className="app__notice" role="status">
+            {problemsNoticeAt !== null && 'No problem flows right now'}
+          </div>
           {state.status === 'loading' && (
             <div className="app__status app__status--loading">
               <span className="app__spinner" aria-hidden="true" />
@@ -1156,6 +1255,25 @@ function App() {
               <FlowsTable
                 flows={renderedSelection.merged.underlying}
                 hiddenIds={hiddenFlows}
+                selectedId={selectedFlowId}
+                onSelect={toggleSelectedFlow}
+                source={source}
+                errorThresholds={errorThresholds}
+              />
+            </>
+          ) : problemFlows && activeProblemFilter ? (
+            <>
+              <div className="flows-merged">
+                <span className="flows-merged__title">
+                  {PROBLEM_FILTER_TITLES[activeProblemFilter]} · {problemFlows.length}
+                </span>
+                <button type="button" className="flows-merged__all" onClick={() => setProblemFilter(null)}>
+                  Show all flows
+                </button>
+              </div>
+              <FlowsTable
+                flows={problemFlows}
+                hiddenIds={new Set(problemFlows.map(flowId).filter((id) => hiddenFlows.has(id)))}
                 selectedId={selectedFlowId}
                 onSelect={toggleSelectedFlow}
                 source={source}

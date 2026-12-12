@@ -243,6 +243,8 @@ body,
 }
 
 .app__summary {
+  display: inline-flex;
+  align-items: center;
   margin-left: auto;
 }
 
@@ -260,6 +262,59 @@ body,
   color: var(--text-muted);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+
+/* Problem flow counts after the workload/flow count, set off by a rule;
+   each count is a toggle that filters the flows table. */
+.issues-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 8px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+
+.issues-summary__count {
+  display: inline-flex;
+  align-items: center;
+  font: inherit;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.issues-summary__count:hover {
+  background: var(--surface-hover);
+}
+
+.issues-summary__count[aria-pressed='true'] {
+  background: var(--surface-selected);
+  border-color: var(--border-selected);
+}
+
+/* The canvas notice for "Show only problems" with nothing to show. */
+.app__notice {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  z-index: 10;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  font-size: 13px;
+  color: var(--text);
+  white-space: nowrap;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: var(--shadow-popover);
+}
+
+.app__notice:empty {
+  display: none;
 }
 
 /* Wide enough for "Paused · updated 59m ago" so the ticking text never
