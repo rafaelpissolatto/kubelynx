@@ -14,6 +14,11 @@ KUBELYNX_NAMESPACE ?= kubelynx
 # Istio, ambient mode (base, istiod, cni, ztunnel charts). 1.31 supports
 # Kubernetes 1.32-1.37. Same versions as the OpenObserve lab cluster.
 ISTIO_VERSION ?= 1.31.4
+# kube-prometheus-stack chart, pinned so the lab doesn't drift: 96.2.1 ships
+# Prometheus v3.17.0 and Prometheus Operator v0.95.2. Bump it to upgrade
+# Prometheus, rather than overriding the image tag, so the operator and the
+# Prometheus version it supports move together.
+KPS_VERSION ?= 96.2.1
 # Waypoints are Gateway API Gateways, so the CRDs must exist before Istio.
 GATEWAY_API_VERSION ?= v1.6.3
 
@@ -76,6 +81,7 @@ deploy-prometheus:
 	helm repo update
 	kubectl create namespace $(NAMESPACE) --dry-run=client -o yaml | kubectl apply -f -
 	helm upgrade --install prometheus prometheus-community/kube-prometheus-stack \
+		--version $(KPS_VERSION) \
 		--namespace $(NAMESPACE) \
 		--values dev/prometheus/values.yaml \
 		--wait --timeout 5m
