@@ -36,6 +36,9 @@ export interface DisplayOptions {
   // stays either way (see edgeSecurityVariant in lib/flowSecurity.ts). Has no
   // effect on Beyla, whose flows carry no security value.
   highlightPlaintext: boolean
+  // Show only problems: dims all but erroring and plaintext flows and their
+  // endpoints (lib/flowProblems.ts, fed into lib/graphEmphasis.ts).
+  problemsOnly: boolean
 }
 
 // Matches how the graph looked before Display ▾ existed.
@@ -46,6 +49,7 @@ export const DEFAULT_DISPLAY_OPTIONS: DisplayOptions = {
   namespaceBands: true,
   minimap: false,
   highlightPlaintext: true,
+  problemsOnly: false,
 }
 
 const STORAGE_KEY = 'kubelynx.display'
@@ -66,6 +70,7 @@ function parse(raw: string): DisplayOptions {
     namespaceBands: typeof v.namespaceBands === 'boolean' ? v.namespaceBands : d.namespaceBands,
     minimap: typeof v.minimap === 'boolean' ? v.minimap : d.minimap,
     highlightPlaintext: typeof v.highlightPlaintext === 'boolean' ? v.highlightPlaintext : d.highlightPlaintext,
+    problemsOnly: typeof v.problemsOnly === 'boolean' ? v.problemsOnly : d.problemsOnly,
   }
 }
 

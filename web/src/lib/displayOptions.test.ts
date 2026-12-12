@@ -40,6 +40,14 @@ describe('display options persistence', () => {
     localStorage.setItem(KEY, '{not json')
     expect(loadDisplayOptions()).toEqual(DEFAULT_DISPLAY_OPTIONS)
   })
+
+  it('defaults "show only problems" to off and persists it', () => {
+    expect(loadDisplayOptions().problemsOnly).toBe(false)
+    saveDisplayOptions({ ...DEFAULT_DISPLAY_OPTIONS, problemsOnly: true })
+    expect(loadDisplayOptions().problemsOnly).toBe(true)
+    localStorage.setItem(KEY, JSON.stringify({ problemsOnly: 'yes' }))
+    expect(loadDisplayOptions().problemsOnly).toBe(false)
+  })
 })
 
 describe('edgeLabelText', () => {
