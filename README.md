@@ -49,11 +49,13 @@ You run Beyla yourself. To keep its flow metrics from growing a new Prometheus s
 
 Requirements: Go 1.26, Node.js with npm, Docker, [kind](https://kind.sigs.k8s.io/), kubectl and Helm. The Docker host needs at least 8 GiB of memory (4+ CPUs recommended) and raised inotify limits. `make setup` checks both first (`make preflight`). On macOS, see [macOS / Colima](#macos--colima).
 
-1. Spin up the dev cluster (kind, Prometheus, Beyla, Istio in ambient mode and demo traffic):
+1. Spin up the dev cluster (kind, Prometheus, Grafana, Beyla, Istio in ambient mode and demo traffic):
 
    ```sh
    make setup
    ```
+
+   Grafana comes with the [dotdc Kubernetes dashboards](https://github.com/dotdc/grafana-dashboards-kubernetes) (Global, Namespaces, Nodes, Pods, API server, CoreDNS) in its **Kubernetes** folder, fed by node-exporter and kube-state-metrics. They're downloaded from GitHub, pinned to a release, when Grafana starts.
 
    The demo runs twice. `demo-frontend` → `demo-backend` is outside the mesh, so only Beyla sees it. `mesh-frontend` → `mesh-backend` is the same pair enrolled in the Istio ambient mesh: ztunnel carries it over mTLS, and a waypoint in `mesh-backend` adds L7 metrics. Both sources (`beyla` and `istio`) therefore have traffic to show, including the per-edge mTLS status. The Istio pieces live in `dev/istio/`. Charts and Gateway API CRDs are downloaded once into `dev/.cache/`.
 
@@ -82,7 +84,7 @@ Other make targets:
 | Target | What it does |
 | --- | --- |
 | `make preflight` | Checks the Docker host's memory, CPUs and inotify limits; runs before `make cluster`. `SKIP_PREFLIGHT=1` skips it |
-| `make test` | Checks that Beyla flow metrics and Istio's waypoint and ztunnel metrics (with mTLS) are reaching Prometheus, and that the HTTPS gateway serves every route with a cert from the local CA |
+| `make test` | Checks that Beyla flow metrics and Istio's waypoint and ztunnel metrics (with mTLS) are reaching Prometheus, that Grafana has the dotdc dashboards and their metrics, and that the HTTPS gateway serves every route with a cert from the local CA |
 | `make deploy-gateway` | Installs NGINX Gateway Fabric, the `*.localhost` Gateway (HTTPS + HTTP redirect) and the routes |
 | `make certs` | Creates the local CA and the `*.localhost` server cert in `dev/gateway/certs/` (kept if already there) |
 | `make trust-ca-macos` | Trusts the local CA for SSL in your macOS login keychain (Safari, Chrome, Edge, macOS curl, Go). Asks for your password |
@@ -95,6 +97,8 @@ Other make targets:
 | `make deploy-kubelynx` | Builds the image, loads it into kind and installs the Helm chart into the `kubelynx` namespace |
 | `make port-kubelynx` | Port-forwards the in-cluster KubeLynx to `localhost:8080` |
 | `make lint-chart` | Runs `helm lint` on the chart |
+| `make port-grafana` | Port-forwards Grafana to `localhost:3000` |
+| `make grafana-password` | Prints Grafana's admin password (user `admin`); anonymous visitors can only view |
 | `make logs-beyla` | Tails the Beyla logs |
 | `make clean` | Deletes the kind cluster |
 
@@ -131,6 +135,7 @@ To fix a running VM right away, run `colima ssh -- sudo sysctl -w fs.inotify.max
 | --- | --- |
 | https://kubelynx.localhost | The in-cluster KubeLynx, once `make deploy-kubelynx` has run |
 | https://prometheus.localhost | Prometheus |
+| https://grafana.localhost | Grafana, with the dotdc Kubernetes dashboards (anonymous view; `make grafana-password` for admin) |
 | https://demo.localhost | The plain demo backend (only Beyla sees it) |
 | https://mesh.localhost | The meshed demo backend (also an edge into the mesh for the Istio source) |
 

@@ -77,6 +77,25 @@ spec:
           port: 9090
 
 ---
+# Grafana with dotdc's Kubernetes dashboards (dev/prometheus/values.yaml).
+# Anonymous viewers browse with no login; `make grafana-password` for admin.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+  namespace: monitoring
+spec:
+  parentRefs:
+    - name: gateway
+      namespace: nginx-gateway
+      sectionName: https
+  hostnames: ["grafana.localhost"]
+  rules:
+    - backendRefs:
+        - name: prometheus-grafana
+          port: 80
+
+---
 # The plain demo's backend (nginx). Browser requests add a
 # gateway -> demo-backend edge next to the frontend's curl loop.
 apiVersion: gateway.networking.k8s.io/v1

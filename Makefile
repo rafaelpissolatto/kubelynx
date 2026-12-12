@@ -45,7 +45,7 @@ HTTPS_SUFFIX = $(if $(filter 443,$(GATEWAY_HTTPS_PORT)),,:$(GATEWAY_HTTPS_PORT))
 .PHONY: preflight cluster deploy-prometheus deploy-beyla demo-traffic setup test \
         deploy-gateway-api deploy-istio demo-mesh istio-charts \
         certs deploy-gateway trust-ca-windows trust-ca-wsl trust-ca-macos \
-        port-prometheus logs-beyla clean all \
+        port-prometheus port-grafana grafana-password logs-beyla clean all \
         image kind-load deploy-kubelynx port-kubelynx lint-chart \
         scan scan-tools scan-suppressions scan-govulncheck scan-deps scan-gosec \
         scan-sast scan-secrets scan-image lint-workflows
@@ -69,6 +69,8 @@ cluster: preflight
 	fi
 
 # --- Prometheus (kube-prometheus-stack, Beyla-discoverable) ---
+# Also Grafana, node-exporter and kube-state-metrics, for dotdc's Kubernetes
+# dashboards (see dev/prometheus/values.yaml).
 deploy-prometheus:
 	helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
 	helm repo update
@@ -196,6 +198,7 @@ setup: cluster deploy-prometheus deploy-beyla demo-traffic deploy-istio demo-mes
 	@echo ""
 	@echo "Setup complete."
 	@echo "Prometheus: https://prometheus.localhost$(HTTPS_SUFFIX)  (or make port-prometheus)"
+	@echo "Grafana:    https://grafana.localhost$(HTTPS_SUFFIX)  (or make port-grafana; Dashboards > Kubernetes)"
 	@echo "KubeLynx:   https://kubelynx.localhost$(HTTPS_SUFFIX)  after make deploy-kubelynx"
 	@echo "Demo:       https://demo.localhost$(HTTPS_SUFFIX) (plain, Beyla only), https://mesh.localhost$(HTTPS_SUFFIX) (Istio ambient + waypoint)"
 	@echo "Trust CA:   make trust-ca-macos (macOS), make trust-ca-windows (Windows browsers), make trust-ca-wsl (WSL)"
@@ -310,6 +313,13 @@ test:
 # --- Utilities ---
 port-prometheus:
 	kubectl port-forward -n $(NAMESPACE) svc/prometheus-kube-prometheus-prometheus 9090:9090
+
+port-grafana:
+	kubectl port-forward -n $(NAMESPACE) svc/prometheus-grafana 3000:80
+
+# Anonymous visitors can only view; this is the admin login (user: admin).
+grafana-password:
+	@kubectl get secret -n $(NAMESPACE) prometheus-grafana -o jsonpath='{.data.admin-password}' | base64 -d; echo
 
 logs-beyla:
 	kubectl logs -n $(NAMESPACE) -l app.kubernetes.io/name=beyla -f
