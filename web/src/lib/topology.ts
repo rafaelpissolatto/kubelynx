@@ -170,3 +170,45 @@ export async function fetchConfig(): Promise<ConfigResponse> {
   }
   return res.json()
 }
+
+// TimeseriesUnit is the unit of a /api/timeseries series' values. The
+// backend returns only the series a source supports, so a response for
+// Beyla carries bytes_per_second and one for Istio carries
+// requests_per_second plus milliseconds.
+export type TimeseriesUnit = 'bytes_per_second' | 'requests_per_second' | 'milliseconds'
+
+// TimeseriesPoint is one sample: Unix seconds and a value in the series'
+// unit, mirroring internal/topology.TimeseriesPoint in the Go backend.
+export interface TimeseriesPoint {
+  time: number
+  value: number
+}
+
+export interface TimeseriesSeries {
+  id: string
+  label: string
+  unit: TimeseriesUnit
+  points: TimeseriesPoint[]
+}
+
+// TimeseriesResponse mirrors the JSON shape served by /api/timeseries
+// (internal/topology.Timeseries in the Go backend).
+export interface TimeseriesResponse {
+  source: SourceFilter
+  range: string
+  step: number
+  start: number
+  end: number
+  series: TimeseriesSeries[]
+}
+
+export async function fetchTimeseries(source: SourceFilter, range: string): Promise<TimeseriesResponse> {
+  const params = new URLSearchParams({ source, range })
+  const res = await fetch(`/api/timeseries?${params}`)
+  if (!res.ok) {
+    const body = (await res.text().catch(() => '')).trim()
+    throw new Error(body || `${res.status} ${res.statusText}`)
+  }
+  return res.json()
+}
+
