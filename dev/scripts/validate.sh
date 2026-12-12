@@ -107,6 +107,14 @@ prom_wait "ztunnel L4 bytes for the mesh demo" \
 
 echo "PASS: Beyla and Istio telemetry for the demo workloads (plain and Istio ambient) are in Prometheus."
 
+# dotdc's Kubernetes dashboards in Grafana (dev/prometheus/values.yaml) read
+# kube-state-metrics and node-exporter. The Nodes view joins them on the node
+# name, so node_uname_info's nodename must be relabeled to the Kubernetes
+# node name: check that join returns something.
+prom_wait "kube-state-metrics pods" 'kube_pod_info{namespace="demo-backend"}'
+prom_wait "node-exporter nodename joined to kube_node_info" \
+  'node_uname_info * on (nodename) group_left label_replace(kube_node_info, "nodename", "$1", "node", "(.*)")'
+
 # The HTTPS gateway (dev/gateway/): each route answers over TLS with a cert
 # that verifies against the local CA (no -k), and plain HTTP redirects.
 # *.localhost resolves to 127.0.0.1 in curl, as in browsers.
@@ -126,6 +134,14 @@ gw_check() {
 }
 
 gw_check "Prometheus" "https://prometheus.localhost:$HTTPS_PORT/-/ready" 200
+gw_check "Grafana" "https://grafana.localhost:$HTTPS_PORT/api/health" 200
+# All six dotdc dashboards provisioned (anonymous viewers can search).
+DASHBOARDS=$(curl -s --max-time 10 --cacert "$CA_CERT" "https://grafana.localhost:$HTTPS_PORT/api/search?type=dash-db&query=Kubernetes%20%2F" | jq 'length')
+if [[ "${DASHBOARDS:-0}" -lt 6 ]]; then
+  echo "FAIL: Grafana has ${DASHBOARDS:-0} 'Kubernetes /' dashboards, want 6 (kubectl logs -n $NAMESPACE deploy/prometheus-grafana -c download-dashboards)."
+  exit 1
+fi
+echo "PASS: Grafana has $DASHBOARDS dotdc Kubernetes dashboards."
 gw_check "plain demo backend" "https://demo.localhost:$HTTPS_PORT/" 200
 gw_check "mesh demo backend" "https://mesh.localhost:$HTTPS_PORT/" 200
 gw_check "HTTP -> HTTPS redirect" "http://prometheus.localhost:$HTTP_PORT/-/ready" 302

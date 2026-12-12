@@ -1,17 +1,95 @@
 # kube-prometheus-stack values for the KubeLynx dev cluster.
-# KubeLynx only needs Prometheus itself with Beyla's network flow metrics in
-# it — no Alertmanager, Grafana, node-exporter, or kube-state-metrics.
+# KubeLynx itself only needs Prometheus with Beyla's network flow metrics in
+# it. Grafana, node-exporter and kube-state-metrics are here for the lab:
+# they feed the dotdc Kubernetes dashboards
+# (https://github.com/dotdc/grafana-dashboards-kubernetes), so the cluster's
+# health is one click away while working on KubeLynx. No Alertmanager.
 alertmanager:
   enabled: false
 
-grafana:
-  enabled: false
-
 nodeExporter:
-  enabled: false
+  enabled: true
 
 kubeStateMetrics:
-  enabled: false
+  enabled: true
+
+grafana:
+  enabled: true
+  # The chart's own dashboards overlap with dotdc's; keep only dotdc's.
+  defaultDashboardsEnabled: false
+  # Anonymous viewers can browse the dashboards with no login. The admin
+  # password is random; read it with `make grafana-password`.
+  grafana.ini:
+    auth.anonymous:
+      enabled: true
+      org_role: Viewer
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # dotdc's dashboards, pinned to a release so the lab doesn't change under
+  # us. A `download-dashboards` init container fetches them from GitHub when
+  # Grafana starts. Bump the tag in all six URLs together.
+  dashboardProviders:
+    dashboardproviders.yaml:
+      apiVersion: 1
+      providers:
+        - name: grafana-dashboards-kubernetes
+          orgId: 1
+          folder: Kubernetes
+          type: file
+          disableDeletion: true
+          editable: true
+          options:
+            path: /var/lib/grafana/dashboards/grafana-dashboards-kubernetes
+  dashboards:
+    grafana-dashboards-kubernetes:
+      k8s-system-api-server:
+        url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-system-api-server.json
+      k8s-system-coredns:
+        url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-system-coredns.json
+      k8s-views-global:
+        url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-global.json
+      k8s-views-namespaces:
+        url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-namespaces.json
+      k8s-views-nodes:
+        url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-nodes.json
+      k8s-views-pods:
+        url: https://raw.githubusercontent.com/dotdc/grafana-dashboards-kubernetes/v3.3.0/dashboards/k8s-views-pods.json
+
+kube-state-metrics:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+
+prometheus-node-exporter:
+  # kind nodes are containers, and on some Docker hosts (Docker Desktop) their
+  # / is not a shared mount: mounting it with HostToContainer propagation
+  # keeps node-exporter from starting ("path / is mounted on / but it is not
+  # a shared or slave mount"). The filesystem panels then show the node
+  # container's mounts rather than the host's disks.
+  hostRootFsMount:
+    enabled: false
+  # dotdc's Nodes view joins node_uname_info's nodename with kube-state-metrics'
+  # node label. Inside a kind node the uname is the container's hostname, so
+  # set nodename to the Kubernetes node name.
+  prometheus:
+    monitor:
+      relabelings:
+        - action: replace
+          sourceLabels: [__meta_kubernetes_pod_node_name]
+          targetLabel: nodename
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
 
 prometheusOperator:
   resources:
