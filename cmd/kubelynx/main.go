@@ -92,6 +92,7 @@ func main() {
 	mux.HandleFunc("/api/namespaces", api.NamespacesHandler(prom))
 	mux.HandleFunc("/api/protocols", api.ProtocolsHandler())
 	mux.HandleFunc("/api/sources", api.SourcesHandler(prom))
+	mux.HandleFunc("/api/timeseries", api.TimeseriesHandler(prom, *refreshInterval))
 	mux.HandleFunc("/api/config", api.ConfigHandler(*refreshInterval, *namespaceWarnThreshold, errorThresholds))
 	// Liveness/readiness only: deliberately doesn't touch Prometheus, whose
 	// outages the UI already reports rather than restarting the pod over.
