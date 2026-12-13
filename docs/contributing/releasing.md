@@ -1,6 +1,6 @@
 # Releasing KubeLynx
 
-A release is a git tag `vX.Y.Z`. Tags are created automatically on merge to `main` (see [Automatic releases](#automatic-releases)), and [`.github/workflows/release.yml`](../.github/workflows/release.yml) then publishes three things with the same version:
+A release is a git tag `vX.Y.Z`. Tags are created automatically on merge to `main` (see [Automatic releases](#automatic-releases)), and [`.github/workflows/release.yml`](../../.github/workflows/release.yml) then publishes three things with the same version:
 
 | Artifact | Where |
 | --- | --- |
@@ -14,7 +14,7 @@ The chart's `version` and `appVersion` come from the tag when it's packaged. The
 
 ## Automatic releases
 
-[`.github/workflows/auto-release.yml`](../.github/workflows/auto-release.yml) runs after every green `ci` run on a push to `main`. It reads the [Conventional Commit](https://www.conventionalcommits.org/) subjects since the last stable tag ([`.github/scripts/next-version.sh`](../.github/scripts/next-version.sh)), pushes the next tag, and calls `release.yml` to publish it.
+[`.github/workflows/auto-release.yml`](../../.github/workflows/auto-release.yml) runs after every green `ci` run on a push to `main`. It reads the [Conventional Commit](https://www.conventionalcommits.org/) subjects since the last stable tag ([`.github/scripts/next-version.sh`](../../.github/scripts/next-version.sh)), pushes the next tag, and calls `release.yml` to publish it.
 
 | Commits since the last tag | Bump |
 | --- | --- |

@@ -33,7 +33,7 @@ func main() {
 		namespaceWarnThreshold    = flag.Int("namespace-warn-threshold", 6, "how many namespaces from different prefix groups (the part before the first \"-\"), or \"All namespaces\" on a cluster with at least this many, the UI's namespace picker accepts before showing a non-blocking \"may render slowly\" warning; served to the frontend via /api/config; 0 disables the warning")
 		errorWarnPercent          = flag.Float64("error-warn-percent", 1, "error percentage (5xx, failed gRPC calls and missing responses, as a share of the request rate) at or above which the UI marks an Istio HTTP/gRPC edge as a warning; served to the frontend via /api/config; must be above 0 and at most -error-critical-percent")
 		errorCriticalPercent      = flag.Float64("error-critical-percent", 5, "error percentage at or above which the UI marks an Istio HTTP/gRPC edge as critical; served to the frontend via /api/config; at most 100")
-		flowSeriesBudget          = flag.Int("flow-series-budget", 1000, "log a warning when beyla_network_flow_bytes_total holds more than this many series, the sign that the recommended Beyla cardinality profile isn't applied (see docs/flow-cardinality.md); checked at startup and every 5m, logged only when the count crosses the budget; 0 disables the check")
+		flowSeriesBudget          = flag.Int("flow-series-budget", 1000, "log a warning when beyla_network_flow_bytes_total holds more than this many series, the sign that the recommended Beyla cardinality profile isn't applied (see docs/operations/beyla-cardinality.md); checked at startup and every 5m, logged only when the count crosses the budget; 0 disables the check")
 	)
 	flag.Parse()
 

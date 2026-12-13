@@ -25,7 +25,7 @@ export function formatRequestsPerSecond(requestsPerSecond: number): string {
 // formatRate dispatches on a Flow's Metric (ADR 0002's Flow.Rate +
 // Flow.Metric) instead of every call site assuming "bytes" — the one place
 // that decides which formatter a rate gets, so a byte rate and a request
-// rate can never be mislabeled as each other (REQ-003/TASK-004).
+// rate can never be mislabeled as each other.
 export function formatRate(rate: number, metric: Metric): string {
   switch (metric) {
     case 'requests':

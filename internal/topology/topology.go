@@ -199,7 +199,7 @@ func edgeSecurity(policyRates map[string]float64) (security string, mtlsRatio fl
 // beylaSource is the querySource implementation for SourceBeyla, wrapping
 // the Beyla-specific query construction and label mapping below with zero
 // behavior change from before BuildTopology was generalized to multiple
-// sources (see REQ-003, plan/feature-istio-source-1.md).
+// sources (see ADR 0002).
 type beylaSource struct{}
 
 func (beylaSource) buildQuery(namespaces []string, protocol string, classes ProtocolClasses) string {

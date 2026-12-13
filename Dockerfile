@@ -24,7 +24,7 @@ RUN CGO_ENABLED=0 go build -trimpath -tags embedui -ldflags="-s -w" -o /out/kube
 FROM gcr.io/distroless/static-debian12:nonroot
 LABEL org.opencontainers.image.source="https://github.com/rafaelpissolatto/kubelynx" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.description="Kubernetes workload traffic graph from Beyla network metrics in Prometheus"
+      org.opencontainers.image.description="Kubernetes workload traffic graph from Beyla or Istio metrics in Prometheus"
 COPY --from=build /out/kubelynx /kubelynx
 USER 65532:65532
 EXPOSE 8080

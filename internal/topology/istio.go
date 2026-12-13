@@ -11,8 +11,8 @@ import (
 )
 
 // Istio's default telemetry (verified against a real ambient-mode mesh —
-// ztunnel + waypoint, no sidecars — see VERIFY-001 and ENV-001 in
-// plan/feature-istio-source-1.md): istio_requests_total reports one series
+// ztunnel + waypoint, no sidecars — see docs/architecture/telemetry-sources.md):
+// istio_requests_total reports one series
 // per HTTP/gRPC request stream, scoped by request_protocol ("http" or
 // "grpc"); istio_tcp_sent_bytes_total and istio_tcp_received_bytes_total
 // report raw TCP byte counters (request_protocol="tcp" on both). Endpoint
@@ -112,7 +112,7 @@ func istioRequestsQuery(namespaces []string, requestProtocol string) string {
 }
 
 // istioTCPQuery renders the summed rate() query over
-// istio_tcp_sent_bytes_total + istio_tcp_received_bytes_total, per REQ-004.
+// istio_tcp_sent_bytes_total + istio_tcp_received_bytes_total (ADR 0002).
 // Both metrics carry identical labels per connection (verified against the
 // lab cluster), so the "+" vector-matches each sent series to its received
 // counterpart.
@@ -160,7 +160,8 @@ func (istioSource) mapSample(metric model.Metric) (mappedSample, bool) {
 		return mappedSample{}, false
 	}
 
-	// No destination-port label exists on these metrics (VERIFY-001).
+	// No destination-port label exists on these metrics (verified on the
+	// lab mesh; docs/architecture/telemetry-sources.md).
 	m := mappedSample{
 		src:        Workload{ID: workloadID(srcNS, srcName), Name: srcName, Namespace: srcNS},
 		dst:        Workload{ID: workloadID(dstNS, dstName), Name: dstName, Namespace: dstNS},

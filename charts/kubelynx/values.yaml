@@ -1,61 +1,69 @@
 image:
+  # -- Image repository.
   repository: ghcr.io/rafaelpissolatto/kubelynx
-  # Defaults to the chart's appVersion, i.e. the image released with this
-  # chart. Required when installing from a source checkout, whose chart is
-  # unreleased (appVersion 0.0.0-dev).
+  # -- Image tag. Defaults to the chart's appVersion, i.e. the image released
+  # with this chart. Required when installing from a source checkout, whose
+  # chart is unreleased (appVersion 0.0.0-dev).
   tag: ""
+  # -- Image pull policy.
   pullPolicy: IfNotPresent
 
+# -- Pull secrets for a private registry.
 imagePullSecrets: []
 
 prometheus:
-  # Base URL of the Prometheus (or Thanos/Mimir) HTTP API holding Beyla's
-  # beyla_network_flow_bytes_total metric. Required.
+  # -- Base URL of the Prometheus-compatible HTTP API (Prometheus, Thanos,
+  # Mimir, OpenObserve…) holding Beyla's and/or Istio's metrics. Required.
   url: http://prometheus-kube-prometheus-prometheus.monitoring.svc:9090
   bearerToken:
-    # Optional. Name of an existing Secret in the release namespace holding a
-    # bearer token for Prometheus. It's mounted as a file and re-read on every
-    # request, so rotating the Secret needs no restart. Leave empty for no auth.
-    #   kubectl create secret generic prom-token --from-literal=token=<token>
     existingSecret:
+      # -- Optional. Name of an existing Secret in the release namespace
+      # holding a bearer token for Prometheus. It's mounted as a file and
+      # re-read on every request, so rotating the Secret needs no restart.
+      # Leave empty for no auth. Create it with
+      # `kubectl create secret generic prom-token --from-literal=token=<token>`.
       name: ""
+      # -- Key inside that Secret.
       key: token
   basicAuth:
-    # Optional HTTP Basic auth (OpenObserve, Grafana Cloud, Prometheus behind
-    # an auth gateway). Set both username and existingSecret.name, or neither;
-    # can't be combined with bearerToken. The password is mounted from an
-    # existing Secret in the release namespace and re-read on every request,
-    # so rotating the Secret needs no restart. The chart never creates it:
-    #   kubectl create secret generic prom-basic-auth --from-file=password=./password
+    # -- Optional HTTP Basic-auth username (OpenObserve, Grafana Cloud, a
+    # Prometheus behind an auth gateway). Set it together with
+    # `prometheus.basicAuth.existingSecret.name`, or neither; can't be
+    # combined with `prometheus.bearerToken`.
     username: ""
     existingSecret:
+      # -- Name of an existing Secret holding the Basic-auth password. It's
+      # mounted as a file and re-read on every request, so rotating the
+      # Secret needs no restart. The chart never creates it:
+      # `kubectl create secret generic prom-basic-auth --from-file=password=./password`.
       name: ""
+      # -- Key inside that Secret.
       key: password
 
-# How often the UI polls for fresh topology (a Go duration, e.g. 15s, 1m).
+# -- How often the UI polls for fresh topology (a Go duration, e.g. `15s`, `1m`).
 refreshInterval: 15s
 
-# When the UI's namespace picker shows a non-blocking "large graphs may render
-# slowly" warning (--namespace-warn-threshold): once at least this many
-# namespaces from different prefix groups are selected (the group is the part
-# before the first "-", so team-a-dev and team-b-prod are one group), or
-# "All namespaces" on a cluster with at least this many. A whole number;
-# 0 turns the warning off. Selections are never capped.
+# -- When the UI's namespace picker shows a non-blocking "large graphs may
+# render slowly" warning (`--namespace-warn-threshold`): once at least this
+# many namespaces from different prefix groups are selected (the group is the
+# part before the first `-`, so `team-a-dev` and `team-b-prod` are one group),
+# or "All namespaces" on a cluster with at least this many. `0` turns the
+# warning off. Selections are never capped.
 namespaceWarnThreshold: 6
 
-# Error thresholds for Istio HTTP/gRPC edges (--error-warn-percent,
-# --error-critical-percent): the share of an edge's requests that were errors
-# (5xx, failed gRPC calls, no response) at or above which the UI marks it as a
-# warning or as critical. Numbers, 0 < errorWarnPercent <= errorCriticalPercent
-# <= 100.
+# -- Error percentage (5xx, failed gRPC calls, no response, as a share of an
+# Istio HTTP/gRPC edge's request rate) at or above which the UI marks the edge
+# as a warning (`--error-warn-percent`). `0 < errorWarnPercent <= errorCriticalPercent`.
 errorWarnPercent: 1
+# -- Error percentage at or above which the UI marks an Istio HTTP/gRPC edge
+# as critical (`--error-critical-percent`). At most `100`.
 errorCriticalPercent: 5
 
-# Passed as --flow-series-budget: KubeLynx logs a warning when
-# beyla_network_flow_bytes_total holds more than this many series, a sign the
-# recommended Beyla cardinality profile isn't applied (docs/flow-cardinality.md).
-# Checked at startup and every 5 minutes; logged only when the count crosses
-# the budget. A whole number; 0 turns the check off.
+# -- KubeLynx logs a warning when `beyla_network_flow_bytes_total` holds more
+# than this many series, a sign the recommended Beyla cardinality profile
+# isn't applied (docs/operations/beyla-cardinality.md). Checked at startup and
+# every 5 minutes; logged only when the count crosses the budget
+# (`--flow-series-budget`). `0` turns the check off.
 flowSeriesBudget: 1000
 
 # Port-cardinality and protocol-filter tuning. Both are optional; leave them
@@ -66,30 +74,31 @@ flowSeriesBudget: 1000
 # list wholesale (it doesn't merge with the defaults). Ports are strings in
 # the files; unquoted YAML numbers are converted for you.
 cardinality:
-  # TCP ports that keep their own edge (--tcp-port-allowlist-file); other TCP
-  # ports, and UDP ports other than 53, collapse into one "multiple" edge.
-  # Only the key "tcp" is accepted. Example:
-  #   tcpPortAllowlist:
-  #     tcp: ["80", "443", "8080", "5432"]
+  # -- TCP ports that keep their own edge (`--tcp-port-allowlist-file`);
+  # other TCP ports, and UDP ports other than 53, collapse into one
+  # `multiple` edge. Only the key `tcp` is accepted, e.g.
+  # `{"tcp": ["80", "443", "8080", "5432"]}`. Empty keeps the built-in list.
+  # A set list replaces the built-in one.
   tcpPortAllowlist: {}
 protocol:
-  # Destination ports counted as HTTP and as gRPC by the protocol filter
-  # (--protocol-ports-file). Only the keys "http" and "grpc" are accepted; a
-  # key you omit ends up with no ports. Example:
-  #   ports:
-  #     http: ["80", "8081"]
-  #     grpc: ["50052"]
+  # -- Destination ports counted as HTTP and as gRPC by the Beyla protocol
+  # filter (`--protocol-ports-file`). Only the keys `http` and `grpc` are
+  # accepted, e.g. `{"http": ["80", "8081"], "grpc": ["50052"]}`; a key you
+  # omit ends up with no ports. Empty keeps the built-in ports.
   ports: {}
 
-# Extra flags appended to the kubelynx command line. An escape hatch for flags
-# the chart doesn't expose yet. The port files above have their own values;
-# other file-based flags would also need a volume the chart can't add.
+# -- Extra flags appended to the kubelynx command line. An escape hatch for
+# flags the chart doesn't expose yet. File-based flags would also need a
+# volume the chart can't add.
 extraArgs: []
 
 service:
+  # -- Service type.
   type: ClusterIP
+  # -- Service port (the container listens on 8080).
   port: 80
 
+# -- Container resources.
 resources:
   requests:
     cpu: 10m
@@ -97,6 +106,7 @@ resources:
   limits:
     memory: 128Mi
 
+# -- Pod security context (non-root, distroless `nonroot` UID).
 podSecurityContext:
   runAsNonRoot: true
   runAsUser: 65532
@@ -104,14 +114,20 @@ podSecurityContext:
   seccompProfile:
     type: RuntimeDefault
 
+# -- Container security context.
 securityContext:
   allowPrivilegeEscalation: false
   readOnlyRootFilesystem: true
   capabilities:
     drop: [ALL]
 
+# -- Extra pod annotations.
 podAnnotations: {}
+# -- Extra pod labels.
 podLabels: {}
+# -- Node selector.
 nodeSelector: {}
+# -- Tolerations.
 tolerations: []
+# -- Affinity rules.
 affinity: {}

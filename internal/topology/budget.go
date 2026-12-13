@@ -13,7 +13,7 @@ import (
 
 // flowSeriesDocs points operators at the cardinality profile that brings an
 // over-budget series count back down (ADR 0003, issue #63).
-const flowSeriesDocs = "docs/flow-cardinality.md"
+const flowSeriesDocs = "docs/operations/beyla-cardinality.md"
 
 // FlowSeriesCount returns how many beyla_network_flow_bytes_total series
 // Prometheus currently holds. ok is false when the query returns an empty

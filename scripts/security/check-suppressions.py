@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Checks that every scanner suppression carries a reason (and an expiry,
-where the tool supports one). See docs/security-scanning.md.
+where the tool supports one). See docs/contributing/security-scanning.md.
 
 - .trivyignore.yaml: each vulnerabilities/misconfigurations/secrets entry
   needs `statement` and `expired_at` (YYYY-MM-DD, not in the past).
