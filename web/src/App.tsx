@@ -137,6 +137,9 @@ const SEARCH_JUMP_DURATION_MS = 300
 // Viewport animation for keyboard pan/zoom (0 under reduced motion).
 const CANVAS_KEY_DURATION_MS = 120
 const PROBLEMS_NOTICE_MS = 3000
+// One failed background refresh is noise on a flaky network; two in a row
+// means the view on screen is going stale (issue #123).
+const REFRESH_FAILURE_THRESHOLD = 2
 
 const PROBLEM_FILTER_TITLES: Record<ProblemKind, string> = {
   erroring: 'Flows with errors',
@@ -353,6 +356,13 @@ function App() {
     refreshIntervalOverrideMs ?? DEFAULT_REFRESH_INTERVAL_MS,
   )
   const [paused, setPaused] = useState(false)
+  // Consecutive failed background refreshes per tab (issue #123); the header
+  // warns once one reaches REFRESH_FAILURE_THRESHOLD.
+  const [graphRefreshFailures, setGraphRefreshFailures] = useState(0)
+  const [overviewRefreshFailures, setOverviewRefreshFailures] = useState(0)
+  // A Retry is in flight: the button holds until it settles.
+  const [graphRetrying, setGraphRetrying] = useState(false)
+  const [overviewRetrying, setOverviewRetrying] = useState(false)
   // The user's preferred panel width, not clamped to the window: it is
   // clamped at render time (flowsPanelWidth below), so shrinking the window
   // or switching to the stacked phone layout and back keeps the saved width.
@@ -553,9 +563,9 @@ function App() {
   // unreachable/invalid/empty states above only ever come from the initial
   // (or namespace/protocol/band-arrangement-change-triggered) load.
   const refreshInBackground = useCallback(
-    (cancelledRef: { current: boolean }) => {
+    (cancelledRef: { current: boolean }): Promise<void> => {
       const collapsed = collapsedRef.current
-      loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
+      return loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
         .then(({ memory, ...result }) => {
           if (cancelledRef.current || collapsedRef.current !== collapsed) return
           layoutMemoryRef.current = memory
@@ -565,9 +575,13 @@ function App() {
             ...result,
             nodes: prev.status === 'ready' ? keepDraggedPositions(prev.nodes, result.nodes) : result.nodes,
           }))
+          setGraphRefreshFailures(0)
         })
         .catch((err: unknown) => {
           console.error('background topology refresh failed', err)
+          // Same guard as success: a refresh that outlived its scope says
+          // nothing about the view now on screen.
+          if (!cancelledRef.current && collapsedRef.current === collapsed) setGraphRefreshFailures((n) => n + 1)
         })
     },
     [namespaceParam, protocol, source, bandArrangement, canvasSize],
@@ -592,6 +606,7 @@ function App() {
     let cancelled = false
     graphLoadedKey.current = null
     setState({ status: 'loading' })
+    setGraphRefreshFailures(0)
     setSelectedFlowId(null)
     setSelectedWorkloadId(null)
     // Persisted positions are per namespace scope *and* (resolved) band
@@ -653,8 +668,16 @@ function App() {
   // Overview tab is active. Like the graph's refresh, a failed background
   // poll keeps the last numbers instead of replacing them with an error.
   const overviewScopeKey = `${source}|${allNamespacesValue ?? ''}`
+  const overviewPausedRef = useRef(paused)
+  const overviewRetryRef = useRef(overviewRetryToken)
 
   useEffect(() => {
+    // Read before the early return, so a pause made on another tab isn't
+    // mistaken for one made here.
+    const justPaused = paused && !overviewPausedRef.current
+    const retried = overviewRetryToken !== overviewRetryRef.current
+    overviewPausedRef.current = paused
+    overviewRetryRef.current = overviewRetryToken
     if (activeTab !== 'overview' || !allNamespacesValue || !source || !documentVisible) return
 
     let cancelled = false
@@ -663,6 +686,7 @@ function App() {
     if (fullLoad) {
       overviewLoadedKey.current = null
       setOverview({ status: 'loading' })
+      setOverviewRefreshFailures(0)
     }
 
     async function load(background: boolean) {
@@ -671,20 +695,26 @@ function App() {
         if (cancelled) return
         overviewLoadedKey.current = overviewScopeKey
         setOverview({ status: 'ready', graph, fetchedAt: Date.now() })
+        setOverviewRefreshFailures(0)
       } catch (err: unknown) {
         if (cancelled) return
         if (background) {
           console.error('background cluster overview refresh failed', err)
+          setOverviewRefreshFailures((n) => n + 1)
           return
         }
         setOverview({
           status: 'error',
           message: err instanceof Error ? err.message : 'Failed to load the cluster overview',
         })
+      } finally {
+        if (!cancelled) setOverviewRetrying(false)
       }
     }
 
-    load(!fullLoad)
+    // Pausing only stops the loop: a fetch here would move the failure count
+    // (issue #123) while the user asked for the view to hold still.
+    if (fullLoad || retried || !justPaused) load(!fullLoad)
     if (paused) {
       return () => {
         cancelled = true
@@ -1051,7 +1081,13 @@ function App() {
       setMetadataRetryToken((token) => token + 1)
       return
     }
+    setOverviewRetrying(true)
     setOverviewRetryToken((token) => token + 1)
+  }
+
+  function handleGraphRetry() {
+    setGraphRetrying(true)
+    void refreshInBackground({ current: false }).finally(() => setGraphRetrying(false))
   }
 
   // Keeps drags smooth (React Flow's own drag interaction needs position
@@ -1267,6 +1303,11 @@ function App() {
                   : null
             }
             paused={paused}
+            failing={
+              (activeTab === 'overview' ? overviewRefreshFailures : graphRefreshFailures) >= REFRESH_FAILURE_THRESHOLD
+            }
+            onRetry={activeTab === 'overview' ? handleOverviewRetry : handleGraphRetry}
+            retrying={activeTab === 'overview' ? overviewRetrying : graphRetrying}
           />
         </div>
         <div className="app__zone app__zone--settings">
