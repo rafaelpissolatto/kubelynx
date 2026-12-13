@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   applyNodeChanges,
   Background,
@@ -59,6 +59,7 @@ import { FlowDetailPanel } from './components/FlowDetailPanel'
 import { SettingsMenu } from './components/SettingsMenu'
 import { DisplayMenu } from './components/DisplayMenu'
 import { RefreshStatus } from './components/RefreshStatus'
+import { HEALTHY, isFailing, refreshHealth } from './lib/refreshHealth'
 import { WorkloadPanel } from './components/WorkloadPanel'
 import { touchesWorkload } from './lib/workloadSelection'
 import { graphEmphasis, loadFocusMode, saveFocusMode } from './lib/graphEmphasis'
@@ -137,9 +138,6 @@ const SEARCH_JUMP_DURATION_MS = 300
 // Viewport animation for keyboard pan/zoom (0 under reduced motion).
 const CANVAS_KEY_DURATION_MS = 120
 const PROBLEMS_NOTICE_MS = 3000
-// One failed background refresh is noise on a flaky network; two in a row
-// means the view on screen is going stale (issue #123).
-const REFRESH_FAILURE_THRESHOLD = 2
 
 const PROBLEM_FILTER_TITLES: Record<ProblemKind, string> = {
   erroring: 'Flows with errors',
@@ -356,10 +354,16 @@ function App() {
     refreshIntervalOverrideMs ?? DEFAULT_REFRESH_INTERVAL_MS,
   )
   const [paused, setPaused] = useState(false)
-  // Consecutive failed background refreshes per tab (issue #123); the header
-  // warns once one reaches REFRESH_FAILURE_THRESHOLD.
-  const [graphRefreshFailures, setGraphRefreshFailures] = useState(0)
-  const [overviewRefreshFailures, setOverviewRefreshFailures] = useState(0)
+  const pauseButtonRef = useRef<HTMLButtonElement>(null)
+  // For effects that must respect a pause without re-running on it.
+  const pausedRef = useRef(paused)
+  useEffect(() => {
+    pausedRef.current = paused
+  }, [paused])
+  // Background-refresh health per tab (issue #123): the header warns while
+  // the active tab's refreshes keep failing.
+  const [graphHealth, dispatchGraphHealth] = useReducer(refreshHealth, HEALTHY)
+  const [overviewHealth, dispatchOverviewHealth] = useReducer(refreshHealth, HEALTHY)
   // A Retry is in flight: the button holds until it settles.
   const [graphRetrying, setGraphRetrying] = useState(false)
   const [overviewRetrying, setOverviewRetrying] = useState(false)
@@ -575,13 +579,13 @@ function App() {
             ...result,
             nodes: prev.status === 'ready' ? keepDraggedPositions(prev.nodes, result.nodes) : result.nodes,
           }))
-          setGraphRefreshFailures(0)
+          dispatchGraphHealth('succeeded')
         })
         .catch((err: unknown) => {
           console.error('background topology refresh failed', err)
           // Same guard as success: a refresh that outlived its scope says
           // nothing about the view now on screen.
-          if (!cancelledRef.current && collapsedRef.current === collapsed) setGraphRefreshFailures((n) => n + 1)
+          if (!cancelledRef.current && collapsedRef.current === collapsed) dispatchGraphHealth('failed')
         })
     },
     [namespaceParam, protocol, source, bandArrangement, canvasSize],
@@ -597,16 +601,17 @@ function App() {
     // The Graph tab stays mounted (hidden) while Overview shows, so its
     // state, selection and layout survive the switch. The same scope only
     // needs a quiet refresh on return; a scope changed while Overview was
-    // showing needs a fresh load.
+    // showing needs a fresh load. Paused, the view holds still: no refresh
+    // on return either (issue #123).
     if (graphLoadedKey.current === graphScopeKey) {
-      refreshInBackground({ current: false })
+      if (!pausedRef.current) refreshInBackground({ current: false })
       return
     }
 
     let cancelled = false
     graphLoadedKey.current = null
     setState({ status: 'loading' })
-    setGraphRefreshFailures(0)
+    dispatchGraphHealth('reset')
     setSelectedFlowId(null)
     setSelectedWorkloadId(null)
     // Persisted positions are per namespace scope *and* (resolved) band
@@ -668,25 +673,24 @@ function App() {
   // Overview tab is active. Like the graph's refresh, a failed background
   // poll keeps the last numbers instead of replacing them with an error.
   const overviewScopeKey = `${source}|${allNamespacesValue ?? ''}`
-  const overviewPausedRef = useRef(paused)
   const overviewRetryRef = useRef(overviewRetryToken)
 
   useEffect(() => {
-    // Read before the early return, so a pause made on another tab isn't
-    // mistaken for one made here.
-    const justPaused = paused && !overviewPausedRef.current
+    // Read before the early return, so a Retry is seen exactly once.
     const retried = overviewRetryToken !== overviewRetryRef.current
-    overviewPausedRef.current = paused
     overviewRetryRef.current = overviewRetryToken
     if (activeTab !== 'overview' || !allNamespacesValue || !source || !documentVisible) return
 
     let cancelled = false
+    // This run's load answers a Retry: if the run is cancelled (pause, tab or
+    // visibility change) before it settles, Retry must not stay held.
+    let retryPending = false
     const allNamespaces = allNamespacesValue
     const fullLoad = overviewLoadedKey.current !== overviewScopeKey
     if (fullLoad) {
       overviewLoadedKey.current = null
       setOverview({ status: 'loading' })
-      setOverviewRefreshFailures(0)
+      dispatchOverviewHealth('reset')
     }
 
     async function load(background: boolean) {
@@ -695,12 +699,12 @@ function App() {
         if (cancelled) return
         overviewLoadedKey.current = overviewScopeKey
         setOverview({ status: 'ready', graph, fetchedAt: Date.now() })
-        setOverviewRefreshFailures(0)
+        dispatchOverviewHealth('succeeded')
       } catch (err: unknown) {
         if (cancelled) return
         if (background) {
           console.error('background cluster overview refresh failed', err)
-          setOverviewRefreshFailures((n) => n + 1)
+          dispatchOverviewHealth('failed')
           return
         }
         setOverview({
@@ -708,22 +712,27 @@ function App() {
           message: err instanceof Error ? err.message : 'Failed to load the cluster overview',
         })
       } finally {
+        retryPending = false
         if (!cancelled) setOverviewRetrying(false)
       }
     }
 
-    // Pausing only stops the loop: a fetch here would move the failure count
-    // (issue #123) while the user asked for the view to hold still.
-    if (fullLoad || retried || !justPaused) load(!fullLoad)
-    if (paused) {
-      return () => {
-        cancelled = true
-      }
+    // Paused, the view holds still (issue #123): only a first load or an
+    // explicit Retry fetches; returning to the tab, the browser tab showing
+    // again or a new interval does not, so the failure count can't move.
+    if (fullLoad || retried || !paused) {
+      retryPending = retried
+      load(!fullLoad)
     }
+    const stop = () => {
+      cancelled = true
+      if (retryPending) setOverviewRetrying(false)
+    }
+    if (paused) return stop
 
     const id = setInterval(() => load(true), refreshIntervalMs)
     return () => {
-      cancelled = true
+      stop()
       clearInterval(id)
     }
   }, [
@@ -1085,6 +1094,9 @@ function App() {
     setOverviewRetryToken((token) => token + 1)
   }
 
+  // Not cancellable like the polling loop's refreshes: a scope change while
+  // it is in flight is caught by refreshInBackground's collapsedRef guard
+  // (each scope load sets a fresh collapsed set), which drops its result.
   function handleGraphRetry() {
     setGraphRetrying(true)
     void refreshInBackground({ current: false }).finally(() => setGraphRetrying(false))
@@ -1285,6 +1297,7 @@ function App() {
           )}
           <button
             type="button"
+            ref={pauseButtonRef}
             className="header-control app__pause-toggle"
             onClick={handleTogglePause}
             aria-pressed={paused}
@@ -1303,11 +1316,12 @@ function App() {
                   : null
             }
             paused={paused}
-            failing={
-              (activeTab === 'overview' ? overviewRefreshFailures : graphRefreshFailures) >= REFRESH_FAILURE_THRESHOLD
-            }
+            scope={activeTab}
+            failing={isFailing(activeTab === 'overview' ? overviewHealth : graphHealth)}
+            recoveries={(activeTab === 'overview' ? overviewHealth : graphHealth).recoveries}
             onRetry={activeTab === 'overview' ? handleOverviewRetry : handleGraphRetry}
             retrying={activeTab === 'overview' ? overviewRetrying : graphRetrying}
+            focusAfterRetry={pauseButtonRef}
           />
         </div>
         <div className="app__zone app__zone--settings">

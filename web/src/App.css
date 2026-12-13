@@ -368,7 +368,8 @@ body,
   background: var(--surface-hover);
 }
 
-.header-control:disabled {
+.header-control:disabled,
+.header-control[aria-disabled='true'] {
   color: var(--text-disabled);
   background: var(--surface);
   cursor: default;
