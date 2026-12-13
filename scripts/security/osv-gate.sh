@@ -37,7 +37,7 @@ if [[ -n "$blocking" ]]; then
   echo
   echo "Blocking: HIGH/CRITICAL vulnerabilities with a fix available:"
   echo "$blocking"
-  echo "Upgrade the package, or suppress with a reason and expiry in osv-scanner.toml (docs/security-scanning.md)."
+  echo "Upgrade the package, or suppress with a reason and expiry in osv-scanner.toml (docs/contributing/security-scanning.md)."
   exit 1
 fi
 echo "osv-scanner gate: no HIGH/CRITICAL fixable vulnerabilities."

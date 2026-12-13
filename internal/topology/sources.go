@@ -13,7 +13,7 @@ import (
 // sourcePresenceQuery is the cheap Prometheus query ListSources runs to
 // decide whether each ValidSources entry currently has any data — a
 // count() over the source's own metric(s), not a static assumption (see
-// REQ-006/REQ-007, plan/feature-istio-source-1.md).
+// ADR 0002).
 var sourcePresenceQuery = map[string]string{
 	SourceBeyla: fmt.Sprintf("count(%s)", metricName),
 	SourceIstio: fmt.Sprintf("count(%s) or count(%s) or count(%s)", istioRequestsMetric, istioTCPSentMetric, istioTCPReceivedMetric),

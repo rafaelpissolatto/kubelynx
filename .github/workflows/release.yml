@@ -2,7 +2,7 @@ name: release
 
 # One tag versions everything: vX.Y.Z publishes image X.Y.Z and chart X.Y.Z
 # (whose appVersion, and so default image tag, is also X.Y.Z). See
-# docs/releasing.md.
+# docs/contributing/releasing.md.
 #
 # Two entry points:
 # - workflow_call from auto-release.yml, after it tags a merge to main. Needed
@@ -35,7 +35,7 @@ env:
 jobs:
   # Build → scan → push: the amd64 image is built locally and scanned with
   # Trivy before anything reaches ghcr.io, so a failed scan stops this job
-  # and with it chart-publish and github-release. docs/security-scanning.md.
+  # and with it chart-publish and github-release. docs/contributing/security-scanning.md.
   image:
     runs-on: ubuntu-latest
     permissions:

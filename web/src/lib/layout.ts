@@ -128,7 +128,7 @@ const BAND_HEADER_HEIGHT = 40
 
 // Log scale so a handful of a unit and a few thousand don't look identical —
 // null when there's no traffic to compare against (maxRate <= 0). Scales
-// purely on Flow.rate's raw magnitude regardless of Flow.metric (REQ-004):
+// purely on Flow.rate's raw magnitude regardless of Flow.metric:
 // bytes and requests are different units, but this only ever compares an
 // edge's rate against the max rate among edges of the *same* graph response
 // (buildEdges below), so it doesn't need them to be comparable in magnitude

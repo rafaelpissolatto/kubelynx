@@ -2,14 +2,14 @@ name: security
 
 # Code, dependency and secret scanning. Image scanning lives with the image
 # builds in ci.yml (docker job) and release.yml (image job). What runs, the
-# thresholds and how to suppress a false positive: docs/security-scanning.md.
+# thresholds and how to suppress a false positive: docs/contributing/security-scanning.md.
 #
 # Every job is a pass/fail gate and uploads its SARIF/JSON report as a
 # workflow artifact (scan-<job>). Security-tab upload and CodeQL are off
 # until the repo variable SECURITY_TAB_UPLOAD is "true". Set it only once
 # the repo is public or GitHub Code Security is enabled: without that,
 # SARIF upload fails and the CodeQL license doesn't allow scanning
-# private code. See docs/security-scanning.md#security-tab-and-codeql.
+# private code. See docs/contributing/security-scanning.md#security-tab-and-codeql.
 
 on:
   pull_request: {}

@@ -10,7 +10,7 @@ Three personas, modeled as a small team: one lead, two senior ICs with disjoint 
 
 Responsibilities:
 
-- Breaks a feature (e.g. istio-mesh support) or a batch of issues into persona-scoped plan files under `plan/` (see existing plans for the template: goal, requirements/constraints with `REQ-`/`CON-`/`SEC-`/`GUD-`/`PAT-` ids, phased `TASK-` tables). One plan per workstream, each naming which persona drives it.
+- Breaks a feature (e.g. istio-mesh support) or a batch of issues into persona-scoped plan files under `plan/` (template in `plan/README.md`). One plan per workstream, each naming which persona drives it. The PR that completes the work deletes the plan (the lead checks it in review): decisions go to an ADR, verified facts go to `docs/architecture/`, and deferred gaps go to `docs/tech-debt.md`.
 - Makes any decision that changes the domain model or a cross-cutting contract: the `Graph`/`Workload`/`Flow` shape in `CONTEXT.md`, the `/api/*` response contract, new Prometheus data-source abstractions (e.g. generalizing `internal/topology` beyond Beyla to also support Istio's `istio_requests_total`/`istio_tcp_*` telemetry). Writes the ADR in `docs/adr/` before either senior starts code that depends on the decision.
 - Resolves conflicts between the two seniors' work (e.g. a new backend field the UI persona needs isn't in the API contract yet) and keeps `CONTEXT.md` vocabulary consistent across both sides.
 - Final reviewer: checks a workstream against its plan's acceptance criteria and the issue's acceptance criteria before it's considered done, and runs or confirms `go build ./... && go vet ./... && go test ./...` plus the frontend equivalent (`cd web && npm run build`, tests if present) across the combined changes, not just one persona's slice.
@@ -49,7 +49,7 @@ Both senior personas follow these rules for every issue they implement:
 - **Name the branch from the issue:** `<type>/<issue#>-<slug>`. `<type>` matches the change: `feature` (feat), `fix`, `ci`, `docs` or `chore`. `<slug>` is 3–5 kebab-case words taken from the issue title. Examples: `feature/86-namespace-prefix-selection`, `fix/87-band-chip-selected-style`, `ci/85-security-scanning`.
 - **Rename auto-generated branches before the first commit.** Agent Manager names worktree branches `am/<session-name>`. Rename right away with `git branch -m <type>/<issue#>-<slug>`, and start from the latest `origin/main` (`git fetch origin && git rebase origin/main`).
 - **One issue per branch and worktree.** If work turns up a second issue, ask the lead to file it instead of folding it in.
-- **Commits and PRs:** use conventional commit messages (a merged `feat:` or `fix:` publishes a release, see `docs/releasing.md`). The PR title is a conventional commit summary, and the body includes `Closes #<issue#>`. Remove the worktree once the branch is merged (`git worktree remove <path>`).
+- **Commits and PRs:** use conventional commit messages (a merged `feat:` or `fix:` publishes a release, see `docs/contributing/releasing.md`). The PR title is a conventional commit summary, and the body includes `Closes #<issue#>`. Remove the worktree once the branch is merged (`git worktree remove <path>`).
 
 ## Communication
 
@@ -73,6 +73,6 @@ Send a message at these points:
 
 - **File ownership, not locking.** The backend and UI personas should not touch each other's directories (`internal/`, `cmd/` vs `web/src/`) in the same workstream unless the lead's plan says so explicitly — this is what makes true parallelism safe without a lock step.
 - **Claim before starting.** Each issue is claimed before work starts, the way the issue tracker already describes (`gh issue edit <n> --add-assignee @me` where applicable, or a claiming comment), so two agents don't duplicate work. A senior's "starting" message to the lead (see Communication) is the trigger, and the lead records the claim on the issue.
-- **Plan files are the handoff.** A plan under `plan/` is how the lead hands a scoped, unambiguous slice to a senior — write requirements and task tables specific enough that the senior doesn't need to re-derive architecture decisions mid-implementation.
+- **Plan files are the handoff.** A plan under `plan/` is how the lead hands a scoped, unambiguous slice to a senior — write requirements and task tables specific enough that the senior doesn't need to re-derive architecture decisions mid-implementation. Plans are temporary, so code comments cite the ADR or architecture page, never a plan file or its `REQ-`/`TASK-` IDs.
 - **Shared contract changes flow through the lead.** Any change to `Graph`/`Workload`/`Flow`, the `/api/*` response shape, or `CONTEXT.md` vocabulary is proposed to the lead (or, if the lead agent *is* the one changing it, written as an ADR) before the other senior builds on it.
 - **Definition of done** for any persona's slice: its own tests pass (`go test ./...` or the frontend equivalent), its issue's acceptance criteria are checked off, and — for UI work — it's been exercised in a real browser per the global UI/frontend instruction.

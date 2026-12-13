@@ -12,8 +12,7 @@ import (
 // SourceBeyla is the zero-value default — an empty string passed to
 // sourceFor is treated as SourceBeyla so no internal caller breaks
 // silently if one is missed during a refactor, but every caller should
-// pass one of ValidSources explicitly (see REQ-002,
-// plan/feature-istio-source-1.md).
+// pass one of ValidSources explicitly (see ADR 0002).
 const (
 	SourceBeyla = "beyla"
 	SourceIstio = "istio"
@@ -32,7 +31,7 @@ func IsValidSource(source string) bool {
 // between (see sourceFor). An implementation owns its own PromQL and label
 // mapping, but must produce Workloads/Flows in the same Graph shape as
 // every other source — BuildTopology's control flow never branches on
-// source beyond calling these methods (see ADR 0002, REQ-003).
+// source beyond calling these methods (see ADR 0002).
 type querySource interface {
 	// buildQuery renders the PromQL query to run for a namespaces/protocol
 	// scope. classes governs how ProtocolHTTP/ProtocolGRPC are recognized

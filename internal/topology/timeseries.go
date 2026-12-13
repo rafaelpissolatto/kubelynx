@@ -21,7 +21,7 @@ const (
 )
 
 // istioLatencyMetric is Istio's default request-duration histogram (see
-// plan/feature-istio-source-1.md). Its buckets are in milliseconds, which is
+// docs/architecture/telemetry-sources.md). Its buckets are in milliseconds, which is
 // what TimeseriesUnitMilliseconds reports.
 const istioLatencyMetric = "istio_request_duration_milliseconds"
 

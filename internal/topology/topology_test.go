@@ -697,9 +697,8 @@ func findEdge(t *testing.T, graph topology.Graph, protocol, port string) topolog
 // Istio label values below (source_workload, source_workload_namespace,
 // destination_workload, destination_workload_namespace, request_protocol)
 // are verified against a real ambient-mode mesh (ztunnel + a waypoint in
-// front of mesh-backend only, no sidecars) — the lab cluster at
-// /home/rafael/local/k8s/openobserve — not assumed from the issue/ADR
-// alone (VERIFY-001, plan/feature-istio-source-1.md). Neither
+// front of mesh-backend only, no sidecars), not assumed from the issue/ADR
+// alone (docs/architecture/telemetry-sources.md). Neither
 // istio_requests_total nor istio_tcp_{sent,received}_bytes_total carries a
 // destination-port label on that mesh.
 

@@ -1,6 +1,6 @@
 # Trivy suppressions for the container image scan (ci.yml docker job,
 # release.yml image job, `make scan-image`). Policy and review rules:
-# docs/security-scanning.md#suppressing-a-false-positive
+# docs/contributing/security-scanning.md#suppressing-a-false-positive
 #
 # Every entry needs `statement` (why it doesn't apply or can't be fixed yet)
 # and `expired_at` (YYYY-MM-DD, at most ~90 days out). After that date Trivy

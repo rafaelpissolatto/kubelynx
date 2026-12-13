@@ -301,7 +301,7 @@ function App() {
   // Empty until either a ?source= URL override or /api/sources' `default`
   // field resolves it (see the fetchSources effect below) — unlike protocol,
   // there's no source value the frontend can assume is always valid before
-  // hearing back from the backend (REQ-001), so this starts unset rather
+  // hearing back from the backend, so this starts unset rather
   // than guessing "beyla".
   const [source, setSource] = useState<SourceFilter>(() => {
     return new URLSearchParams(window.location.search).get('source') || ''

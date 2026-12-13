@@ -56,7 +56,7 @@ export function FlowsTable({
   // Sorted on every render rather than once when the graph loads, so a
   // background refresh's updated rates keep the ordering current without
   // extra state to keep in sync. Sorts on the raw rate regardless of metric
-  // (REQ-004) — a graph can mix byte-rate and request-rate flows (e.g. an
+  // — a graph can mix byte-rate and request-rate flows (e.g. an
   // Istio source's TCP vs. HTTP/gRPC edges), so this is a within-column
   // ordering convenience, not a claim that the two units are comparable.
   const sortKey = showErrors ? sort.key : 'rate'

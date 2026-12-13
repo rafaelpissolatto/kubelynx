@@ -1,6 +1,6 @@
 # Beyla flow-cardinality profile
 
-KubeLynx doesn't deploy or configure Beyla. You run your own Beyla (standalone, or through Grafana Alloy), and KubeLynx reads whatever `beyla_network_flow_bytes_total` series your Prometheus holds. This page is the collection profile we recommend for that Beyla. The decision behind it is [ADR 0003](adr/0003-flow-cardinality-profile.md) (issue #48). The dev cluster's [`dev/beyla/10-configmap.yaml`](../dev/beyla/10-configmap.yaml) is the worked example, tested against `grafana/beyla:3.28.0`.
+KubeLynx doesn't deploy or configure Beyla. You run your own Beyla (standalone, or through Grafana Alloy), and KubeLynx reads whatever `beyla_network_flow_bytes_total` series your Prometheus holds. This page is the collection profile we recommend for that Beyla. The decision behind it is [ADR 0003](../adr/0003-flow-cardinality-profile.md) (issue #48). The dev cluster's [`dev/beyla/10-configmap.yaml`](../../dev/beyla/10-configmap.yaml) is the worked example, tested against `grafana/beyla:3.28.0`.
 
 ## Why it matters
 
@@ -150,4 +150,4 @@ With the default profile, KubeLynx's byte rates reflect request-direction traffi
 
 ## Istio source
 
-None of this applies to KubeLynx's Istio source. `istio_requests_total` and `istio_tcp_*` don't carry a raw ephemeral port by default, so their cardinality stays low without a profile ([ADR 0002](adr/0002-istio-telemetry-source.md)).
+None of this applies to KubeLynx's Istio source. `istio_requests_total` and `istio_tcp_*` don't carry a raw ephemeral port by default, so their cardinality stays low without a profile ([ADR 0002](../adr/0002-istio-telemetry-source.md)).

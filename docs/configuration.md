@@ -1,0 +1,50 @@
+# Configuration
+
+KubeLynx is configured with command-line flags. The Helm chart sets them from its values: the [chart values reference](../charts/kubelynx/README.md) is generated from `values.yaml` and lists every value with its default.
+
+## Backend flags
+
+| Flag | Default | Description |
+| --- | --- | --- |
+| `-listen-addr` | `:8080` | Address to serve the API on |
+| `-prometheus-url` | `http://localhost:9090` | Base URL of the Prometheus server to query |
+| `-refresh-interval` | `15s` | How often the UI polls for fresh topology. A `?refreshInterval=<ms>` URL param overrides it per browser tab |
+| `-namespace-warn-threshold` | `6` | When the namespace picker shows a non-blocking "large graphs may render slowly" warning: at this many namespaces from different prefix groups (the part before the first `-`), or "All namespaces" on a cluster with at least this many. `0` turns it off. Selections are never capped |
+| `-error-warn-percent` | `1` | Error percentage (5xx, failed gRPC calls and missing responses, as a share of an edge's request rate) at or above which the UI marks an Istio HTTP/gRPC edge as a warning. Must be above `0` and at most `-error-critical-percent` |
+| `-error-critical-percent` | `5` | Error percentage at or above which the UI marks an Istio HTTP/gRPC edge as critical. At most `100` |
+| `-flow-series-budget` | `1000` | Logs a warning when `beyla_network_flow_bytes_total` holds more than this many series, a sign the [Beyla cardinality profile](operations/beyla-cardinality.md) isn't applied. Checked at startup and every 5 minutes, independent of UI traffic; logs once when the count goes over and once when it drops back under. `0` turns it off |
+| `-prometheus-bearer-token-file` | none | File containing a bearer token for Prometheus/Thanos/Mimir, sent as `Authorization: Bearer <token>`. Re-read on every request, so a rotated Secret applies without a restart. Omit for no auth. |
+| `-prometheus-basic-auth-username` | none | Username for HTTP Basic auth (OpenObserve, Grafana Cloud, a Prometheus behind an auth gateway). Requires `-prometheus-basic-auth-password-file`. Can't be combined with `-prometheus-bearer-token-file` or credentials in `-prometheus-url`. |
+| `-prometheus-basic-auth-password-file` | none | File containing the Basic-auth password (surrounding whitespace trimmed). Re-read on every request, so a rotated Secret applies without a restart. Requires `-prometheus-basic-auth-username`. There is deliberately no literal-password flag. |
+| `-protocol-ports-file` | built-in defaults | JSON file overriding the HTTP/gRPC port classification, e.g. `{"http":["8081"],"grpc":["50052"]}` |
+| `-tcp-port-allowlist-file` | built-in defaults | JSON file overriding the TCP known-ports allowlist, e.g. `{"tcp":["80","443","8080"]}` |
+
+## Running the binary against a secured Prometheus
+
+To query a secured Prometheus locally:
+
+```sh
+echo -n "$TOKEN" > /tmp/prom-token
+go run ./cmd/kubelynx -prometheus-url https://prom.example -prometheus-bearer-token-file /tmp/prom-token
+```
+
+For a backend that uses HTTP Basic auth, such as the OpenObserve in the separate OpenObserve lab cluster (`kubectl -n monitoring port-forward svc/openobserve 5080:5080`), pass a username and a password file rather than embedding credentials in the URL:
+
+```sh
+kubectl -n monitoring get secret openobserve-credentials -o jsonpath='{.data.password}' | base64 -d > /tmp/prom-password
+go run ./cmd/kubelynx -prometheus-url http://localhost:5080/api/default/prometheus \
+  -prometheus-basic-auth-username root@example.com -prometheus-basic-auth-password-file /tmp/prom-password
+```
+
+The startup log's `prometheus_auth` field shows which mode is active: `none`, `bearer-file`, `basic-file`, or `url-userinfo`. Credentials embedded in `-prometheus-url` (`http://user:pass@host`) still work, but the password is redacted wherever KubeLynx logs the URL.
+
+
+## Built-in defaults
+
+| Setting | Default |
+|---|---|
+| HTTP ports (protocol filter, Beyla) | `80, 443, 3000, 5000, 8000, 8080, 8443` |
+| gRPC ports (protocol filter, Beyla) | `50051, 9090` |
+| TCP ports that keep their own edge | `20, 21, 22, 25, 53, 80, 110, 143, 443, 465, 587, 993, 995, 3000, 3306, 5000, 5432, 6379, 8000, 8080, 8443, 9090, 9200, 27017, 50051` |
+
+A file passed to `-protocol-ports-file` or `-tcp-port-allowlist-file` replaces the matching list. It doesn't merge with it.

@@ -50,7 +50,7 @@ data:
     # 10000-32767, or 50051 (gRPC)".
     #
     # This is the operator-facing recommended profile documented in
-    # docs/flow-cardinality.md; change both together so they don't drift.
+    # docs/operations/beyla-cardinality.md; change both together so they don't drift.
     filter:
       network:
         dst_port:

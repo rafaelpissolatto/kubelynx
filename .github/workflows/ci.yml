@@ -54,10 +54,16 @@ jobs:
         with:
           version: v3.22.0
       - run: make lint-chart
+      # helm-docs is installed with go install (see the Makefile).
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: make check-chart-docs
 
   # amd64 only: catches Dockerfile breakage without the slow QEMU arm64 build,
   # which only runs at release time. Then scans the image with Trivy
-  # (docs/security-scanning.md); SECURITY_TAB_UPLOAD is explained in
+  # (docs/contributing/security-scanning.md); SECURITY_TAB_UPLOAD is explained in
   # security.yml.
   docker:
     runs-on: ubuntu-latest
