@@ -1,8 +1,10 @@
 package topology
 
 import (
+	"context"
 	"slices"
 
+	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 )
 
@@ -30,7 +32,7 @@ func IsValidSource(source string) bool {
 // between (see sourceFor). An implementation owns its own PromQL and label
 // mapping, but must produce Workloads/Flows in the same Graph shape as
 // every other source — BuildTopology's control flow never branches on
-// source beyond calling these three methods (see ADR 0002, REQ-003).
+// source beyond calling these methods (see ADR 0002, REQ-003).
 type querySource interface {
 	// buildQuery renders the PromQL query to run for a namespaces/protocol
 	// scope. classes governs how ProtocolHTTP/ProtocolGRPC are recognized
@@ -48,6 +50,12 @@ type querySource interface {
 	// for a source with per-port detail (Beyla); a source without ports
 	// (Istio) may ignore it.
 	edgeQuery(src, dst Workload, protocol, port string, cardinality PortCardinality) string
+
+	// enrichNodes fills in Workload details the source's own metrics lack,
+	// after every sample is mapped and before nodes are returned. It is
+	// best-effort: it must not fail the topology. Beyla: no-op. Istio:
+	// owner kinds from kube-state-metrics (fillOwnerKinds, issue #132).
+	enrichNodes(ctx context.Context, api promv1.API, nodes map[string]Workload)
 }
 
 // mappedSample is one result-vector sample as a querySource reads it.
