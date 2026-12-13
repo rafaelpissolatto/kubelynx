@@ -48,7 +48,7 @@ CA_NAME = kubelynx-dev-local-ca
 HTTPS_SUFFIX = $(if $(filter 443,$(GATEWAY_HTTPS_PORT)),,:$(GATEWAY_HTTPS_PORT))
 
 .PHONY: preflight cluster deploy-prometheus deploy-beyla demo-traffic setup test \
-        deploy-gateway-api deploy-istio demo-mesh istio-charts \
+        deploy-gateway-api deploy-istio demo-mesh mesh-fault istio-charts \
         certs deploy-gateway trust-ca-windows trust-ca-wsl trust-ca-macos \
         port-prometheus port-grafana grafana-password logs-beyla clean all \
         image kind-load deploy-kubelynx port-kubelynx lint-chart \
@@ -144,6 +144,21 @@ demo-mesh:
 	kubectl wait --for=condition=Programmed gateway/waypoint -n mesh-backend --timeout=300s
 	kubectl wait --for=condition=available deployment/backend -n mesh-backend --timeout=300s
 	kubectl wait --for=condition=available deployment/frontend -n mesh-frontend --timeout=300s
+
+# Smoke test: toggles a backend fault. While it is on, the backend Service
+# targets port 81, where nginx doesn't listen: the waypoint picks a backend
+# pod, fails to connect and answers 503 (response_flags="UC"), with
+# destination_workload still resolved, so the frontend -> backend edge counts
+# 5xx errors. Run again (or `make demo-mesh`) to restore port 80.
+mesh-fault:
+	@if [ "$$(kubectl get svc backend -n mesh-backend -o jsonpath='{.spec.ports[0].targetPort}')" = 81 ]; then \
+		kubectl patch svc backend -n mesh-backend --type=json \
+			-p='[{"op":"replace","path":"/spec/ports/0/targetPort","value":80}]' && echo "mesh-fault: OFF"; \
+	else \
+		kubectl patch svc backend -n mesh-backend --type=json \
+			-p='[{"op":"replace","path":"/spec/ports/0/targetPort","value":81}]' && \
+		echo "mesh-fault: ON (mesh-frontend -> mesh-backend returns 503)"; \
+	fi
 
 # --- HTTPS gateway (NGINX Gateway Fabric; host ports -> NodePort 30080/30443 via kind) ---
 # Local CA + *.localhost server cert (dev/scripts/gen-certs.sh).

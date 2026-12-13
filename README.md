@@ -92,6 +92,7 @@ Other make targets:
 | `make trust-ca-wsl` | Trusts the local CA in WSL's system store (curl, Go, …) and, if `certutil` is installed, in Linux Chrome's NSS store. Asks for sudo |
 | `make deploy-istio` | Installs the Gateway API CRDs, Istio ambient (istiod, CNI, ztunnel) and the PodMonitor that scrapes it |
 | `make demo-mesh` | Deploys the meshed copy of the demo (`mesh-*` namespaces) and its waypoint |
+| `make mesh-fault` | Toggles a fault for smoke tests: the `mesh-backend` Service targets a closed port, so the waypoint answers 503 and the `frontend` → `backend` edge shows 5xx errors. Run again to turn it off |
 | `make istio-charts` | Pre-downloads the Istio charts and Gateway API CRDs into `dev/.cache/` |
 | `make image` | Builds the `kubelynx:dev` container image |
 | `make deploy-kubelynx` | Builds the image, loads it into kind and installs the Helm chart into the `kubelynx` namespace |
