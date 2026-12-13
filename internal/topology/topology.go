@@ -107,6 +107,8 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 		addRate(edgeOutcomes, key, m.outcome, value)
 	}
 
+	qs.enrichNodes(ctx, api, nodes)
+
 	nodeList := make([]Workload, 0, len(nodes))
 	for _, n := range nodes {
 		nodeList = append(nodeList, n)
@@ -203,6 +205,9 @@ type beylaSource struct{}
 func (beylaSource) buildQuery(namespaces []string, protocol string, classes ProtocolClasses) string {
 	return buildTopologyQuery(namespaces, protocol, classes)
 }
+
+// enrichNodes is a no-op: Beyla reports k8s_*_owner_type itself.
+func (beylaSource) enrichNodes(context.Context, promv1.API, map[string]Workload) {}
 
 // mapSample leaves security and outcome "": Beyla reports neither.
 func (beylaSource) mapSample(metric model.Metric) (mappedSample, bool) {

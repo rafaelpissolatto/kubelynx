@@ -70,3 +70,22 @@ Example (`source=istio`):
 {"source":"mesh-frontend/frontend","target":"mesh-backend/backend","protocol":"http","rate":10,"metric":"requests","query":"…","security":"mutual_tls","errorRate":0.5,"outcomes":{"2xx":9.5,"5xx":0.5}}
 {"source":"mesh-frontend/frontend","target":"mesh-backend/backend","protocol":"tcp","rate":5120,"metric":"bytes","query":"…","security":"mutual_tls"}
 ```
+
+## Amendment: Workload kind from kube-state-metrics (issue #132)
+
+Istio's metrics have no owner-kind label, so Istio nodes used to have an empty `OwnerKind` (the panel showed `Kind: —`). The `querySource` seam gets a fourth method, `enrichNodes(ctx, api, nodes)`, which `BuildTopology` calls once after mapping every sample. It is best-effort and never fails the topology. Beyla's is a no-op, because Beyla reports `k8s_*_owner_type` itself. Istio's (`fillOwnerKinds` in `internal/topology/ownerkind.go`) reads kube-state-metrics, already in most Prometheus setups, so KubeLynx still needs nothing but Prometheus:
+
+```promql
+max by (namespace, owner_name, owner_kind) (kube_replicaset_owner{namespace=~"<node namespaces>",owner_kind="Deployment"})
+or max by (namespace, owner_name, owner_kind) (kube_pod_owner{namespace=~"<node namespaces>",owner_kind=~"StatefulSet|DaemonSet|Job"})
+```
+
+Istio's `*_workload` is the top-level owner's name, so a node matches on `(namespace, owner_name)`. The pod label isn't used, because on `kube_replicaset_owner` it names the kube-state-metrics pod.
+
+- **Namespaces:** the lookup covers every node's namespace, including peers outside the requested filter.
+- **Cost:** one extra instant query per Istio topology request, so one per UI poll (15s by default). It is not cached.
+- **Timeout:** the lookup has its own 3s timeout, so a slow query can't hold up `/api/topology`.
+- **Failures:** with no kube-state-metrics series, a failed or timed-out query (logged as a warning), or a non-vector result, kinds stay empty and the graph is still served.
+- **`honor_labels` is required:** kube-state-metrics must be scraped with `honor_labels: true` (kube-prometheus-stack does this). Otherwise `namespace` holds kube-state-metrics' own namespace, the real one moves to `exported_namespace`, and nothing matches. That case logs at debug level only.
+- **Ambiguous names:** if two owner kinds share a name in one namespace, the kind is left empty rather than guessed. This also happens for up to 5 minutes after a workload changes kind under the same name (for example Deployment → StatefulSet), while the old series is still within Prometheus' staleness window.
+- **Not resolved:** bare Pods, ReplicaSets without a Deployment, Argo Rollouts, and CronJob-created Jobs (Istio names those after the CronJob).

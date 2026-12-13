@@ -1,10 +1,12 @@
 package topology
 
 import (
+	"context"
 	"fmt"
 	"strconv"
 	"strings"
 
+	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 	"github.com/prometheus/common/model"
 )
 
@@ -69,6 +71,12 @@ const (
 
 // istioSource is the querySource implementation for SourceIstio.
 type istioSource struct{}
+
+// enrichNodes resolves owner kinds from kube-state-metrics: Istio's metrics
+// have no owner-kind label (see fillOwnerKinds).
+func (istioSource) enrichNodes(ctx context.Context, api promv1.API, nodes map[string]Workload) {
+	fillOwnerKinds(ctx, api, nodes)
+}
 
 // buildQuery renders the PromQL for one BuildTopology call's namespaces/
 // protocol scope. protocol routes to only the matching metric family —
