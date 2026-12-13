@@ -221,3 +221,214 @@ describe('App tabs', () => {
     await waitFor(() => expect(graphCalls()).toHaveLength(3))
   })
 })
+
+// Issue #123: a stale view must not read as live.
+describe('App background refresh failures', () => {
+  const failing = () => screen.queryByText(/Refresh failing · showing data from \d{1,2}:\d{2}/)
+
+  it('warns after two consecutive failed graph refreshes, not after one', async () => {
+    await renderLoadedGraph()
+    topology = () => fail(502, 'prometheus unreachable')
+
+    tick()
+    await waitFor(() => expect(graphCalls()).toHaveLength(2))
+    expect(failing()).toBeNull()
+    expect(screen.getByText(/Updated/)).toBeInTheDocument()
+
+    tick()
+    await waitFor(() => expect(failing()).toBeInTheDocument())
+    expect(screen.queryByText(/Updated/)).toBeNull()
+    expect(screen.getByRole('status')).toHaveTextContent('Refresh failing')
+  })
+
+  async function renderFailingGraph() {
+    const user = await renderLoadedGraph()
+    topology = () => fail(502, 'prometheus unreachable')
+    tick()
+    tick()
+    await waitFor(() => expect(failing()).toBeInTheDocument())
+    return user
+  }
+
+  it('clears the warning on the next successful refresh', async () => {
+    await renderFailingGraph()
+    topology = () => ok(graph)
+
+    tick()
+    await waitFor(() => expect(failing()).toBeNull())
+    expect(screen.getByText(/Updated/)).toBeInTheDocument()
+  })
+
+  it('retries at once from the warning and clears it when the retry succeeds', async () => {
+    const user = await renderFailingGraph()
+    const before = graphCalls().length
+    topology = () => ok(graph)
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(graphCalls()).toHaveLength(before + 1))
+    await waitFor(() => expect(failing()).toBeNull())
+  })
+
+  it('keeps warning when the retry fails too', async () => {
+    const user = await renderFailingGraph()
+    const before = graphCalls().length
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(graphCalls()).toHaveLength(before + 1))
+    expect(failing()).toBeInTheDocument()
+  })
+
+  it('warns on Overview after two failed refreshes and retries from there', async () => {
+    const user = await renderLoadedGraph()
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await screen.findByText('Namespaces')
+    topology = () => fail(502, 'prometheus unreachable')
+
+    tick()
+    await waitFor(() => expect(overviewCalls()).toHaveLength(2))
+    expect(failing()).toBeNull()
+    tick()
+    await waitFor(() => expect(failing()).toBeInTheDocument())
+
+    topology = () => ok(graph)
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(overviewCalls()).toHaveLength(4))
+    await waitFor(() => expect(failing()).toBeNull())
+    expect(screen.getByText('Namespaces')).toBeInTheDocument()
+  })
+
+  it('starts counting again for a new scope', async () => {
+    const user = await renderLoadedGraph()
+    topology = () => fail(502, 'prometheus unreachable')
+    tick()
+    await waitFor(() => expect(graphCalls()).toHaveLength(2))
+
+    topology = () => ok(graph)
+    await user.click(screen.getByRole('button', { name: 'Istio' }))
+    await screen.findByText('2 workloads · 1 flows')
+    await waitFor(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
+
+    topology = () => fail(502, 'prometheus unreachable')
+    const before = graphCalls().length
+    tick()
+    await waitFor(() => expect(graphCalls()).toHaveLength(before + 1))
+    expect(failing()).toBeNull()
+  })
+
+  it("doesn't count a failure from a refresh that outlived its scope", async () => {
+    const user = await renderLoadedGraph()
+    let failStale: () => void = () => {}
+    topology = (params) =>
+      params.get('source') === 'beyla'
+        ? new Promise((resolve) => (failStale = () => resolve(fail(502, 'prometheus unreachable'))))
+        : ok(graph)
+    // Resume refreshes at once, outside the polling loop's cancellation.
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(graphCalls().at(-1)?.get('source')).toBe('beyla'))
+
+    await user.click(screen.getByRole('button', { name: 'Istio' }))
+    await waitFor(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
+    await screen.findByText('2 workloads · 1 flows')
+    act(() => failStale())
+
+    topology = () => fail(502, 'prometheus unreachable')
+    const before = graphCalls().length
+    tick()
+    await waitFor(() => expect(graphCalls()).toHaveLength(before + 1))
+    expect(failing()).toBeNull()
+  })
+
+  async function renderOverview() {
+    const user = await renderLoadedGraph()
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await screen.findByText('Namespaces')
+    return user
+  }
+
+  it("pausing Overview neither fetches nor moves the failure count", async () => {
+    const user = await renderOverview()
+    topology = () => fail(502, 'prometheus unreachable')
+    tick()
+    await waitFor(() => expect(overviewCalls()).toHaveLength(2))
+
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    await screen.findByRole('button', { name: 'Resume' })
+    expect(overviewCalls()).toHaveLength(2)
+    expect(failing()).toBeNull()
+  })
+
+  it('keeps the warning while paused, says so, and clears it when resume succeeds', async () => {
+    const user = await renderFailingGraph()
+
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    expect(failing()).toHaveTextContent(/· paused$/)
+
+    topology = () => ok(graph)
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+    await waitFor(() => expect(failing()).toBeNull())
+    expect(screen.getByText(/Updated/)).toBeInTheDocument()
+  })
+
+  it("keeps each tab's failures to itself", async () => {
+    const user = await renderLoadedGraph()
+    topology = (params) => (params.get('namespace') === ALL ? ok(graph) : fail(502, 'prometheus unreachable'))
+    tick()
+    tick()
+    await waitFor(() => expect(failing()).toBeInTheDocument())
+
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    await screen.findByText('Namespaces')
+    expect(failing()).toBeNull()
+  })
+
+  const refreshRegion = () => screen.getByRole('status', { name: 'Refresh status' })
+
+  it('has the refresh live region in place before any data arrives', async () => {
+    topology = never
+    render(<App />)
+    await screen.findByText('Loading topology…')
+    expect(refreshRegion()).toBeEmptyDOMElement()
+  })
+
+  it('announces when a failing refresh recovers', async () => {
+    await renderFailingGraph()
+    topology = () => ok(graph)
+
+    tick()
+    await waitFor(() => expect(refreshRegion()).toHaveTextContent('Refresh recovered'))
+  })
+
+  it('holds Retry while a graph retry is in flight', async () => {
+    const user = await renderFailingGraph()
+    const before = graphCalls().length
+    let settle: () => void = () => {}
+    topology = () => new Promise((resolve) => (settle = () => resolve(fail(502, 'prometheus unreachable'))))
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled()
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(graphCalls()).toHaveLength(before + 1)
+
+    act(() => settle())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled())
+  })
+
+  it('holds Retry while an Overview retry is in flight', async () => {
+    const user = await renderOverview()
+    topology = () => fail(502, 'prometheus unreachable')
+    tick()
+    tick()
+    await waitFor(() => expect(failing()).toBeInTheDocument())
+    const before = overviewCalls().length
+    let settle: () => void = () => {}
+    topology = () => new Promise((resolve) => (settle = () => resolve(fail(502, 'prometheus unreachable'))))
+
+    await user.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(overviewCalls()).toHaveLength(before + 1))
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled()
+
+    act(() => settle())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled())
+  })
+})
