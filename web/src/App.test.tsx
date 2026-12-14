@@ -222,6 +222,24 @@ describe('App tabs', () => {
   })
 })
 
+// Testing Library's waitFor polls on setInterval, which these tests fake, so
+// it only re-checks on DOM changes. Conditions that never touch the DOM
+// (fetch counts, logged failures) poll on the real setTimeout instead.
+async function until(check: () => void, timeout = 2000) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    try {
+      check()
+      return
+    } catch (err) {
+      if (Date.now() > deadline) throw err
+    }
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    })
+  }
+}
+
 // Issue #123: a stale view must not read as live.
 describe('App background refresh failures', () => {
   const failing = () => screen.queryByText(/Refresh failing · showing data from \d{1,2}:\d{2}/)
@@ -231,7 +249,7 @@ describe('App background refresh failures', () => {
   const refreshFailuresLogged = () =>
     vi.mocked(console.error).mock.calls.filter(([message]) => /^background .* refresh failed$/.test(String(message)))
       .length
-  const failedRefreshes = (n: number) => waitFor(() => expect(refreshFailuresLogged()).toBe(n))
+  const failedRefreshes = (n: number) => until(() => expect(refreshFailuresLogged()).toBe(n))
   const refreshRegion = () => screen.getByRole('status', { name: 'Refresh status' })
   const retryButton = () => screen.getByRole('button', { name: 'Retry' })
 
@@ -274,7 +292,7 @@ describe('App background refresh failures', () => {
     topology = () => ok(graph)
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(graphCalls()).toHaveLength(before + 1))
+    await until(() => expect(graphCalls()).toHaveLength(before + 1))
     await waitFor(() => expect(failing()).toBeNull())
   })
 
@@ -283,7 +301,7 @@ describe('App background refresh failures', () => {
     const before = graphCalls().length
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(graphCalls()).toHaveLength(before + 1))
+    await until(() => expect(graphCalls()).toHaveLength(before + 1))
     await failedRefreshes(3)
     expect(failing()).toBeInTheDocument()
   })
@@ -302,7 +320,7 @@ describe('App background refresh failures', () => {
 
     topology = () => ok(graph)
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(overviewCalls()).toHaveLength(4))
+    await until(() => expect(overviewCalls()).toHaveLength(4))
     await waitFor(() => expect(failing()).toBeNull())
     expect(screen.getByText('Namespaces')).toBeInTheDocument()
   })
@@ -316,7 +334,7 @@ describe('App background refresh failures', () => {
     topology = () => ok(graph)
     await user.click(screen.getByRole('button', { name: 'Istio' }))
     await screen.findByText('2 workloads · 1 flows')
-    await waitFor(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
+    await until(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
 
     topology = () => fail(502, 'prometheus unreachable')
     tick()
@@ -336,10 +354,10 @@ describe('App background refresh failures', () => {
     // Resume refreshes at once, outside the polling loop's cancellation.
     await user.click(screen.getByRole('button', { name: 'Pause' }))
     await user.click(screen.getByRole('button', { name: 'Resume' }))
-    await waitFor(() => expect(graphCalls().at(-1)?.get('source')).toBe('beyla'))
+    await until(() => expect(graphCalls().at(-1)?.get('source')).toBe('beyla'))
 
     await user.click(screen.getByRole('button', { name: 'Istio' }))
-    await waitFor(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
+    await until(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
     await screen.findByText('2 workloads · 1 flows')
     act(() => failStale())
     await failedRefreshes(1)
@@ -397,7 +415,7 @@ describe('App background refresh failures', () => {
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }))
     await screen.findByText('Namespaces')
-    await waitFor(() => expect(overviewCalls()).toHaveLength(1))
+    await until(() => expect(overviewCalls()).toHaveLength(1))
     await waitFor(() => expect(screen.getByText(/Updated/)).toBeInTheDocument())
     expect(failing()).toBeNull()
   })
@@ -445,7 +463,7 @@ describe('App background refresh failures', () => {
     topology = () => new Promise((resolve) => (settle = () => resolve(fail(502, 'prometheus unreachable'))))
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(overviewCalls()).toHaveLength(before + 1))
+    await until(() => expect(overviewCalls()).toHaveLength(before + 1))
     expect(retryButton()).toHaveAttribute('aria-disabled', 'true')
     await user.click(retryButton())
     expect(overviewCalls()).toHaveLength(before + 1)
@@ -471,7 +489,7 @@ describe('App background refresh failures', () => {
     topology = () => ok(graph)
 
     await user.click(screen.getByRole('button', { name: 'Istio' }))
-    await waitFor(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
+    await until(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
     await screen.findByText('2 workloads · 1 flows')
     expect(failing()).toBeNull()
     expect(refreshRegion()).not.toHaveTextContent('Refresh recovered')
@@ -492,7 +510,7 @@ describe('App background refresh failures', () => {
     topology = never
 
     await user.click(screen.getByRole('button', { name: 'Retry' }))
-    await waitFor(() => expect(overviewCalls()).toHaveLength(before + 1))
+    await until(() => expect(overviewCalls()).toHaveLength(before + 1))
     await user.click(screen.getByRole('button', { name: 'Pause' }))
 
     await waitFor(() => expect(retryButton()).not.toHaveAttribute('aria-disabled', 'true'))
@@ -513,7 +531,7 @@ describe('App background refresh failures', () => {
   it("doesn't refetch a loaded tab when returning to it while paused", async () => {
     const user = await renderOverview()
     await user.click(screen.getByRole('tab', { name: 'Graph' }))
-    await waitFor(() => expect(graphCalls()).toHaveLength(2))
+    await until(() => expect(graphCalls()).toHaveLength(2))
     await user.click(screen.getByRole('button', { name: 'Pause' }))
     const graphBefore = graphCalls().length
     const overviewBefore = overviewCalls().length
@@ -533,5 +551,21 @@ describe('App background refresh failures', () => {
     await user.click(retryButton())
     await waitFor(() => expect(failing()).toBeNull())
     expect(screen.getByRole('button', { name: 'Pause' })).toHaveFocus()
+  })
+
+  it("leaves focus alone on recovery when the user had moved off Retry", async () => {
+    const user = await renderFailingGraph()
+
+    await user.click(retryButton())
+    await failedRefreshes(3)
+    expect(retryButton()).toHaveFocus()
+    await user.click(document.body)
+    expect(retryButton()).not.toHaveFocus()
+
+    topology = () => ok(graph)
+    tick()
+    await waitFor(() => expect(failing()).toBeNull())
+    await until(() => expect(refreshRegion()).toHaveTextContent('Refresh recovered'))
+    expect(screen.getByRole('button', { name: 'Pause' })).not.toHaveFocus()
   })
 })

@@ -679,7 +679,13 @@ function App() {
     // Read before the early return, so a Retry is seen exactly once.
     const retried = overviewRetryToken !== overviewRetryRef.current
     overviewRetryRef.current = overviewRetryToken
-    if (activeTab !== 'overview' || !allNamespacesValue || !source || !documentVisible) return
+    if (activeTab !== 'overview' || !allNamespacesValue || !source || !documentVisible) {
+      // The Retry was taken but nothing will load to answer it: don't hold
+      // the button. (Retry only shows on a visible, loaded Overview, so this
+      // is a guard, not a path the UI reaches.)
+      if (retried) setOverviewRetrying(false)
+      return
+    }
 
     let cancelled = false
     // This run's load answers a Retry: if the run is cancelled (pause, tab or
