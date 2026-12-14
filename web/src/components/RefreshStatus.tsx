@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { ErrorIcon } from './ErrorGlyph'
 
 interface RefreshStatusProps {
@@ -50,17 +50,21 @@ function shortTime(at: Date): string {
 export function RefreshStatus({ updatedAt, paused, failing = false, scope = '', recoveries = 0, onRetry, retrying = false, focusAfterRetry }: RefreshStatusProps) {
   const [now, setNow] = useState(() => Date.now())
   const [seen, setSeen] = useState({ scope, recoveries })
-  const [recovered, setRecovered] = useState(false)
-  const retryHadFocus = useRef(false)
+  // The recovery being announced (its count within this scope), or 0. A
+  // number rather than a flag, so each new recovery restarts the timer.
+  const [recovered, setRecovered] = useState(0)
 
   if (seen.scope !== scope || seen.recoveries !== recoveries) {
     setSeen({ scope, recoveries })
-    setRecovered(seen.scope === scope && recoveries > seen.recoveries)
+    setRecovered(seen.scope === scope && recoveries > seen.recoveries ? recoveries : 0)
+  } else if (failing && recovered !== 0) {
+    // Failing again: an older "recovered" must not resurface afterwards.
+    setRecovered(0)
   }
 
   useEffect(() => {
-    if (!recovered) return
-    const id = setTimeout(() => setRecovered(false), RECOVERED_MS)
+    if (recovered === 0) return
+    const id = setTimeout(() => setRecovered(0), RECOVERED_MS)
     return () => clearTimeout(id)
   }, [recovered])
 
@@ -69,16 +73,6 @@ export function RefreshStatus({ updatedAt, paused, failing = false, scope = '', 
     const id = setInterval(() => setNow(Date.now()), TICK_MS)
     return () => clearInterval(id)
   }, [updatedAt, failing])
-
-  const stale = failing && updatedAt !== null
-
-  // The Retry button goes away with the warning; if it had focus, hand it on
-  // rather than dropping it on <body>.
-  useEffect(() => {
-    if (stale || !retryHadFocus.current) return
-    retryHadFocus.current = false
-    if (document.activeElement === null || document.activeElement === document.body) focusAfterRetry?.current?.focus()
-  }, [stale, focusAfterRetry])
 
   const at = updatedAt === null ? null : new Date(updatedAt)
   // Nothing to warn about before the first load: there is no stale data yet.
@@ -102,32 +96,51 @@ export function RefreshStatus({ updatedAt, paused, failing = false, scope = '', 
             {paused && <span aria-hidden="true">· paused</span>}
           </span>
         ) : (
-          recovered && 'Refresh recovered'
+          recovered !== 0 && 'Refresh recovered'
         )}
       </span>
-      {staleSince && onRetry && (
-        <button
-          type="button"
-          className="header-control refresh-status__retry"
-          // aria-disabled, not disabled: a disabled button drops keyboard focus.
-          aria-disabled={retrying || undefined}
-          onClick={retrying ? undefined : onRetry}
-          onFocus={() => (retryHadFocus.current = true)}
-          onBlur={(event) => {
-            // Removing the focused button blurs it with nowhere to go; only a
-            // real move elsewhere clears the hand-off.
-            if (event.relatedTarget) retryHadFocus.current = false
-          }}
-          title={retrying ? 'Refreshing…' : 'Refresh now'}
-        >
-          Retry
-        </button>
-      )}
+      {staleSince && onRetry && <RetryButton onRetry={onRetry} retrying={retrying} focusAfter={focusAfterRetry} />}
       {at && !staleSince && (
         <time className="refresh-status" dateTime={at.toISOString()} title={exact}>
           {paused ? `Paused · updated ${age}` : `Updated ${age}`}
         </time>
       )}
     </>
+  )
+}
+
+interface RetryButtonProps {
+  onRetry: () => void
+  retrying: boolean
+  focusAfter?: RefObject<HTMLElement | null>
+}
+
+// Goes away with the warning. If it has focus at that moment, focus moves on
+// rather than dropping to <body>. The check runs in a layout-effect cleanup,
+// which React calls while the button is still in the DOM, so it sees where
+// focus really is (not a guess from earlier blur events).
+function RetryButton({ onRetry, retrying, focusAfter }: RetryButtonProps) {
+  const ref = useRef<HTMLButtonElement>(null)
+
+  useLayoutEffect(() => {
+    const button = ref.current
+    const next = focusAfter?.current
+    return () => {
+      if (button !== null && document.activeElement === button) next?.focus()
+    }
+  }, [focusAfter])
+
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="header-control refresh-status__retry"
+      // aria-disabled, not disabled: a disabled button drops keyboard focus.
+      aria-disabled={retrying || undefined}
+      onClick={retrying ? undefined : onRetry}
+      title={retrying ? 'Refreshing…' : 'Refresh now'}
+    >
+      Retry
+    </button>
   )
 }
