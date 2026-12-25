@@ -37,7 +37,7 @@ Responsibilities:
 Responsibilities:
 
 - Works the frontend-shaped issues (e.g. #51 band-arrangement toggle, #39/#46 ELK-routed and obstacle-aware edges) and any frontend slice of a full-stack feature (e.g. an Istio-specific badge, legend entry, or protocol filter once the backend persona exposes the data).
-- Per global instruction: uses Playwright (Chromium) against the real dev cluster (`make setup`, `make port-prometheus`, `go run ./cmd/kubelynx`, `cd web && npm run dev`) to verify changes visually — golden path and edge cases (empty state, no-traffic state, both themes) — before calling UI work done. Don't claim a rendering fix works from source reading alone.
+- Per global instruction: uses Playwright (Chromium) to verify changes visually before calling UI work done: golden path and edge cases (empty state, no-traffic state, both themes). Don't claim a rendering fix works from source reading alone. For most UI work, fixture mode is enough (`cd web && npm run dev:fixtures`, then `?fixture=small`, `istio-problems`, `big`, `empty`, `unreachable` or `flaky`; see `web/README.md`). Use the real dev cluster (`make setup`, `make port-prometheus`, `go run ./cmd/kubelynx`, `cd web && npm run dev`) when the change depends on live telemetry or the backend.
 - Keeps `CONTEXT.md`'s Workload/Service distinction intact in every label, tooltip, and legend — never surface the word "Service" for a graph node.
 - Flags to the lead when a UI need (e.g. distinguishing an Istio-sourced edge from a Beyla-sourced one) implies a new field in the `Graph`/`Flow` API contract, rather than inventing a client-side workaround.
 

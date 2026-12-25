@@ -1,0 +1,155 @@
+{
+  "nodes": [
+    {
+      "id": "data/redis",
+      "name": "redis",
+      "namespace": "data",
+      "ownerKind": "StatefulSet"
+    },
+    {
+      "id": "legacy/batch",
+      "name": "batch",
+      "namespace": "legacy"
+    },
+    {
+      "id": "payments/fraud",
+      "name": "fraud",
+      "namespace": "payments",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "payments/ledger",
+      "name": "ledger",
+      "namespace": "payments",
+      "ownerKind": "StatefulSet"
+    },
+    {
+      "id": "shop/cart",
+      "name": "cart",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/checkout",
+      "name": "checkout",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/waypoint",
+      "name": "waypoint",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/web",
+      "name": "web",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    }
+  ],
+  "edges": [
+    {
+      "source": "legacy/batch",
+      "target": "payments/ledger",
+      "protocol": "http",
+      "rate": 3.0,
+      "metric": "requests",
+      "query": "sum(rate(istio_requests_total{source_workload=\"batch\",source_workload_namespace=\"legacy\",destination_workload=\"ledger\",destination_workload_namespace=\"payments\",request_protocol=\"http\"}[1m]))",
+      "security": "none",
+      "outcomes": {
+        "2xx": 3.0
+      },
+      "errorRate": 0
+    },
+    {
+      "source": "payments/fraud",
+      "target": "data/redis",
+      "protocol": "http",
+      "rate": 1.5,
+      "metric": "requests",
+      "query": "sum(rate(istio_requests_total{source_workload=\"fraud\",source_workload_namespace=\"payments\",destination_workload=\"redis\",destination_workload_namespace=\"data\",request_protocol=\"http\"}[1m]))",
+      "security": "mutual_tls",
+      "outcomes": {
+        "2xx": 1.2,
+        "no_response": 0.3
+      },
+      "errorRate": 0.3
+    },
+    {
+      "source": "shop/cart",
+      "target": "data/redis",
+      "protocol": "tcp",
+      "rate": 20480,
+      "metric": "bytes",
+      "query": "sum(rate(istio_tcp_sent_bytes_total{source_workload=\"cart\",source_workload_namespace=\"shop\",destination_workload=\"redis\",destination_workload_namespace=\"data\"}[1m]) + rate(istio_tcp_received_bytes_total{source_workload=\"cart\",source_workload_namespace=\"shop\",destination_workload=\"redis\",destination_workload_namespace=\"data\"}[1m]))",
+      "security": "mutual_tls"
+    },
+    {
+      "source": "shop/cart",
+      "target": "payments/ledger",
+      "protocol": "grpc",
+      "rate": 12.5,
+      "metric": "requests",
+      "query": "sum(rate(istio_requests_total{source_workload=\"cart\",source_workload_namespace=\"shop\",destination_workload=\"ledger\",destination_workload_namespace=\"payments\",request_protocol=\"grpc\"}[1m]))",
+      "security": "mutual_tls",
+      "outcomes": {
+        "2xx": 11.5,
+        "grpc_error": 1.0
+      },
+      "errorRate": 1.0
+    },
+    {
+      "source": "shop/checkout",
+      "target": "payments/fraud",
+      "protocol": "http",
+      "rate": 10.0,
+      "metric": "requests",
+      "query": "sum(rate(istio_requests_total{source_workload=\"checkout\",source_workload_namespace=\"shop\",destination_workload=\"fraud\",destination_workload_namespace=\"payments\",request_protocol=\"http\"}[1m]))",
+      "security": "mutual_tls",
+      "outcomes": {
+        "2xx": 9.8,
+        "5xx": 0.2
+      },
+      "errorRate": 0.2
+    },
+    {
+      "source": "shop/web",
+      "target": "shop/cart",
+      "protocol": "http",
+      "rate": 42.0,
+      "metric": "requests",
+      "query": "sum(rate(istio_requests_total{source_workload=\"web\",source_workload_namespace=\"shop\",destination_workload=\"cart\",destination_workload_namespace=\"shop\",request_protocol=\"http\"}[1m]))",
+      "security": "mutual_tls",
+      "outcomes": {
+        "2xx": 41.5,
+        "4xx": 0.5
+      },
+      "errorRate": 0
+    },
+    {
+      "source": "shop/web",
+      "target": "shop/checkout",
+      "protocol": "http",
+      "rate": 8.0,
+      "metric": "requests",
+      "query": "sum(rate(istio_requests_total{source_workload=\"web\",source_workload_namespace=\"shop\",destination_workload=\"checkout\",destination_workload_namespace=\"shop\",request_protocol=\"http\"}[1m]))",
+      "security": "mixed",
+      "mtlsRatio": 0.75,
+      "outcomes": {
+        "2xx": 7.6,
+        "4xx": 0.4
+      },
+      "errorRate": 0
+    },
+    {
+      "source": "shop/web",
+      "target": "shop/waypoint",
+      "protocol": "tcp",
+      "rate": 4096,
+      "metric": "bytes",
+      "query": "sum(rate(istio_tcp_sent_bytes_total{source_workload=\"web\",source_workload_namespace=\"shop\",destination_workload=\"waypoint\",destination_workload_namespace=\"shop\"}[1m]) + rate(istio_tcp_received_bytes_total{source_workload=\"web\",source_workload_namespace=\"shop\",destination_workload=\"waypoint\",destination_workload_namespace=\"shop\"}[1m]))",
+      "security": "unknown"
+    }
+  ]
+}

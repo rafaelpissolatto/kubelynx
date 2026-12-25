@@ -38,6 +38,8 @@ Requirements: Go 1.26, Node.js with npm, Docker, [kind](https://kind.sigs.k8s.io
    cd web && npm install && npm run dev
    ```
 
+To work on the UI without a cluster or backend, run `cd web && npm run dev:fixtures` instead of steps 1–4. It answers `/api` from canned scenarios: open `http://localhost:5173/?fixture=istio-problems`, for example. The scenarios are listed in [web/README.md](../../web/README.md#fixture-mode).
+
 ## Make targets
 
 | Target | What it does |

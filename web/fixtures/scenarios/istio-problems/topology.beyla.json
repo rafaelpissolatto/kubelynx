@@ -1,0 +1,101 @@
+{
+  "nodes": [
+    {
+      "id": "data/redis",
+      "name": "redis",
+      "namespace": "data",
+      "ownerKind": "StatefulSet"
+    },
+    {
+      "id": "legacy/batch",
+      "name": "batch",
+      "namespace": "legacy"
+    },
+    {
+      "id": "payments/fraud",
+      "name": "fraud",
+      "namespace": "payments",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "payments/ledger",
+      "name": "ledger",
+      "namespace": "payments",
+      "ownerKind": "StatefulSet"
+    },
+    {
+      "id": "shop/cart",
+      "name": "cart",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/checkout",
+      "name": "checkout",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/web",
+      "name": "web",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    }
+  ],
+  "edges": [
+    {
+      "source": "legacy/batch",
+      "target": "payments/ledger",
+      "protocol": "TCP",
+      "port": "9090",
+      "rate": 3072,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"batch\",k8s_src_namespace=\"legacy\",k8s_dst_owner_name=\"ledger\",k8s_dst_namespace=\"payments\",transport=\"TCP\",dst_port=\"9090\"}[1m]))"
+    },
+    {
+      "source": "payments/fraud",
+      "target": "data/redis",
+      "protocol": "TCP",
+      "port": "6379",
+      "rate": 1536,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"fraud\",k8s_src_namespace=\"payments\",k8s_dst_owner_name=\"redis\",k8s_dst_namespace=\"data\",transport=\"TCP\",dst_port=\"6379\"}[1m]))"
+    },
+    {
+      "source": "shop/cart",
+      "target": "data/redis",
+      "protocol": "TCP",
+      "port": "6379",
+      "rate": 20480,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"cart\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"redis\",k8s_dst_namespace=\"data\",transport=\"TCP\",dst_port=\"6379\"}[1m]))"
+    },
+    {
+      "source": "shop/cart",
+      "target": "payments/ledger",
+      "protocol": "TCP",
+      "port": "9090",
+      "rate": 15360,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"cart\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"ledger\",k8s_dst_namespace=\"payments\",transport=\"TCP\",dst_port=\"9090\"}[1m]))"
+    },
+    {
+      "source": "shop/checkout",
+      "target": "payments/fraud",
+      "protocol": "TCP",
+      "port": "8080",
+      "rate": 9216,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"checkout\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"fraud\",k8s_dst_namespace=\"payments\",transport=\"TCP\",dst_port=\"8080\"}[1m]))"
+    },
+    {
+      "source": "shop/web",
+      "target": "shop/cart",
+      "protocol": "TCP",
+      "port": "8080",
+      "rate": 61440,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"web\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"cart\",k8s_dst_namespace=\"shop\",transport=\"TCP\",dst_port=\"8080\"}[1m]))"
+    }
+  ]
+}
