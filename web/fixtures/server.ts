@@ -26,6 +26,7 @@ const SCENARIO_DATA: Record<string, string | null> = {
   big: 'big',
   empty: 'empty',
   flaky: 'small',
+  'istio-only': 'istio-only',
   'istio-problems': 'istio-problems',
   small: 'small',
   unreachable: null,

@@ -150,7 +150,7 @@ kubectl label podmonitor istio -n $NS release=prometheus
 
 The label is for a Prometheus that selects PodMonitors by Helm release (`podMonitorSelector`), the same default as for [ServiceMonitors](#prometheus-only). Use your own value, or skip it if yours selects everything.
 
-**2. [Install KubeLynx](#install-kubelynx)**, then open `http://localhost:8080/?source=istio&namespace=all`. Without Beyla you need both parameters: the UI starts on the Beyla source, and shows the source switch only when both sources have data.
+**2. [Install KubeLynx](#install-kubelynx)**. Without Beyla's metrics, the UI opens on Istio. With both, it opens on Beyla and shows a switch.
 
 **Optional: kube-state-metrics**, scraped with `honor_labels: true` (kube-prometheus-stack does this), so Istio workloads show their kind ([details](architecture/telemetry-sources.md#workload-kind-from-kube-state-metrics)).
 
@@ -200,7 +200,7 @@ curl -s localhost:8080/api/sources
 # {"sources":["beyla"],"default":"beyla"}
 ```
 
-**3. The UI draws them.** Open `http://localhost:8080/?namespace=all` (add `&source=istio` for Istio). You should see workloads grouped by namespace, with edges between them. Without `?namespace=all`, the UI starts on the `default` namespace, which often has little or no traffic.
+**3. The UI draws them.** Open `http://localhost:8080/?namespace=all` (with both sources, add `&source=istio` for Istio). You should see workloads grouped by namespace, with edges between them. Without `?namespace=all`, the UI starts on the `default` namespace, which often has little or no traffic.
 
 If not, look up the message you see in [Troubleshooting](operations/troubleshooting.md#what-the-ui-shows).
 

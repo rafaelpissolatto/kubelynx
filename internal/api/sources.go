@@ -10,12 +10,22 @@ import (
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
-// sourcesResponse is the JSON shape served by /api/sources. Default is
-// included so the frontend never hardcodes topology.SourceBeyla itself —
-// it always echoes back whatever value /api/topology?source= defaults to.
+// sourcesResponse is the JSON shape served by /api/sources. Default is the
+// source the UI opens on when its URL names none (see defaultSource). It
+// isn't what /api/topology falls back to: an omitted ?source= there is always
+// topology.SourceBeyla, so the UI sends its source explicitly.
 type sourcesResponse struct {
 	Sources []string `json:"sources"`
 	Default string   `json:"default"`
+}
+
+// defaultSource is the only source with data, or Beyla when both or neither
+// have some (issue #145).
+func defaultSource(sources []string) string {
+	if len(sources) == 1 {
+		return sources[0]
+	}
+	return topology.SourceBeyla
 }
 
 // SourcesHandler serves GET /api/sources, reporting which telemetry
@@ -38,7 +48,7 @@ func SourcesHandler(prom promv1.API) http.HandlerFunc {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		resp := sourcesResponse{Sources: sources, Default: topology.SourceBeyla}
+		resp := sourcesResponse{Sources: sources, Default: defaultSource(sources)}
 		if err := json.NewEncoder(w).Encode(resp); err != nil {
 			slog.ErrorContext(r.Context(), "encoding sources response", "error", err)
 		}

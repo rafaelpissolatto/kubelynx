@@ -27,12 +27,22 @@ describe('fixture server', () => {
     expect(res.json()).toEqual({ sources: ['beyla', 'istio'], default: 'beyla' })
   })
 
+  it('serves a cluster with Istio only: Istio is the default, and Beyla has no flows', () => {
+    const server = createFixtureServer()
+    const referer = page('?fixture=istio-only')
+
+    expect(get(server, '/api/sources', referer).json()).toEqual({ sources: ['istio'], default: 'istio' })
+    expect(get(server, '/api/topology?namespace=all&source=istio', referer).json().edges).toHaveLength(4)
+    // An omitted source is still Beyla, as in the backend.
+    expect(get(server, '/api/topology?namespace=all', referer).json()).toEqual({ nodes: [], edges: [] })
+  })
+
   it('answers 404 with the valid names for an unknown scenario', () => {
     const res = get(createFixtureServer(), '/api/sources', page('?fixture=istio-problem'))
 
     expect(res.status).toBe(404)
     expect(res.body).toBe(
-      'unknown fixture "istio-problem" (valid: big, empty, flaky, istio-problems, small, unreachable)\n',
+      'unknown fixture "istio-problem" (valid: big, empty, flaky, istio-only, istio-problems, small, unreachable)\n',
     )
   })
 
@@ -199,7 +209,7 @@ describe('fixture server', () => {
 
   it('serves every endpoint, for every source it lists, in every scenario with data', () => {
     const server = createFixtureServer()
-    for (const scenario of ['big', 'empty', 'flaky', 'istio-problems', 'small']) {
+    for (const scenario of ['big', 'empty', 'flaky', 'istio-only', 'istio-problems', 'small']) {
       const referer = page(`?fixture=${scenario}`)
       const { sources } = get(server, '/api/sources', referer).json()
       const urls = ['/api/config', '/api/namespaces', '/api/protocols']

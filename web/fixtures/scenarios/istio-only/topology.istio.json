@@ -1,0 +1,76 @@
+{
+  "nodes": [
+    {
+      "id": "mesh-backend/api",
+      "name": "api",
+      "namespace": "mesh-backend",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "mesh-backend/waypoint",
+      "name": "waypoint",
+      "namespace": "mesh-backend",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "mesh-data/postgres",
+      "name": "postgres",
+      "namespace": "mesh-data",
+      "ownerKind": "StatefulSet"
+    },
+    {
+      "id": "mesh-frontend/loadgen",
+      "name": "loadgen",
+      "namespace": "mesh-frontend",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "mesh-frontend/web",
+      "name": "web",
+      "namespace": "mesh-frontend",
+      "ownerKind": "Deployment"
+    }
+  ],
+  "edges": [
+    {
+      "source": "mesh-backend/api",
+      "target": "mesh-data/postgres",
+      "protocol": "tcp",
+      "rate": 18432,
+      "metric": "bytes",
+      "query": "sum(rate(istio_tcp_sent_bytes_total{source_workload=\"api\",source_workload_namespace=\"mesh-backend\",destination_workload=\"postgres\",destination_workload_namespace=\"mesh-data\"}[1m]) + rate(istio_tcp_received_bytes_total{source_workload=\"api\",source_workload_namespace=\"mesh-backend\",destination_workload=\"postgres\",destination_workload_namespace=\"mesh-data\"}[1m]))",
+      "security": "mutual_tls"
+    },
+    {
+      "source": "mesh-backend/waypoint",
+      "target": "mesh-backend/api",
+      "protocol": "tcp",
+      "rate": 6144,
+      "metric": "bytes",
+      "query": "sum(rate(istio_tcp_sent_bytes_total{source_workload=\"waypoint\",source_workload_namespace=\"mesh-backend\",destination_workload=\"api\",destination_workload_namespace=\"mesh-backend\"}[1m]) + rate(istio_tcp_received_bytes_total{source_workload=\"waypoint\",source_workload_namespace=\"mesh-backend\",destination_workload=\"api\",destination_workload_namespace=\"mesh-backend\"}[1m]))",
+      "security": "mutual_tls"
+    },
+    {
+      "source": "mesh-frontend/loadgen",
+      "target": "mesh-frontend/web",
+      "protocol": "tcp",
+      "rate": 9216,
+      "metric": "bytes",
+      "query": "sum(rate(istio_tcp_sent_bytes_total{source_workload=\"loadgen\",source_workload_namespace=\"mesh-frontend\",destination_workload=\"web\",destination_workload_namespace=\"mesh-frontend\"}[1m]) + rate(istio_tcp_received_bytes_total{source_workload=\"loadgen\",source_workload_namespace=\"mesh-frontend\",destination_workload=\"web\",destination_workload_namespace=\"mesh-frontend\"}[1m]))",
+      "security": "mutual_tls"
+    },
+    {
+      "source": "mesh-frontend/web",
+      "target": "mesh-backend/api",
+      "protocol": "http",
+      "rate": 12.5,
+      "metric": "requests",
+      "query": "sum(rate(istio_requests_total{source_workload=\"web\",source_workload_namespace=\"mesh-frontend\",destination_workload=\"api\",destination_workload_namespace=\"mesh-backend\",request_protocol=\"http\"}[1m]))",
+      "security": "mutual_tls",
+      "outcomes": {
+        "2xx": 12.5
+      },
+      "errorRate": 0
+    }
+  ]
+}

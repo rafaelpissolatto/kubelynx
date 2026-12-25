@@ -624,12 +624,11 @@ describe('App deep links', () => {
     at('?workload=default/a')
     let answer = (_reply: Response) => {}
     sources = () => new Promise((resolve) => (answer = resolve))
-    await renderLoadedGraph()
+    render(<App />)
 
-    // Learning the default source reloads the graph.
     await act(async () => answer(ok({ sources: ['beyla', 'istio'], default: 'beyla' })))
     await openWorkload('a')
-    expect(graphCalls().at(-1)?.get('source')).toBe('beyla')
+    expect(graphCalls().map((params) => params.get('source'))).toEqual(['beyla'])
     expect(url()).toBe('?workload=default/a')
   })
 
@@ -1025,5 +1024,191 @@ describe('App layout in flight', () => {
     } finally {
       Object.assign(window, { innerWidth: width, innerHeight: height })
     }
+  })
+})
+
+describe('App on a cluster with only Istio (issue #145)', () => {
+  const at = (search: string) => window.history.replaceState(null, '', `/${search}`)
+  const url = () => window.location.search
+  const istioOnly = () => ok({ sources: ['istio'], default: 'istio' })
+  const empty = () => ok({ nodes: [], edges: [] })
+  const sourcesAsked = () => new Set(topologyCalls().map((params) => params.get('source')))
+
+  beforeEach(() => {
+    at('')
+    sources = istioOnly
+    namespaces = () => ok({ namespaces: ['mesh'], all: ALL })
+    // As the backend: without Beyla, any other source has no flows.
+    topology = (params) => (params.get('source') === 'istio' ? ok(graph) : empty())
+  })
+
+  it('opens on Istio, and says so in the URL', async () => {
+    await renderLoadedGraph()
+    expect(sourcesAsked()).toEqual(new Set(['istio']))
+    await until(() => expect(url()).toBe('?source=istio'))
+  })
+
+  it('shows loading, not an empty state, until the source is known', async () => {
+    let answer = (_reply: Response) => {}
+    sources = () => new Promise((resolve) => (answer = resolve))
+    const user = userEvent.setup({ delay: null })
+    render(<App />)
+    await screen.findByLabelText('Namespaces: default')
+    tick()
+    await user.click(screen.getByRole('button', { name: 'Pause' }))
+    await user.click(screen.getByRole('button', { name: 'Resume' }))
+
+    expect(screen.getByText('Loading topology…')).toBeInTheDocument()
+    expect(topologyCalls()).toHaveLength(0)
+
+    await act(async () => answer(istioOnly()))
+    await screen.findByText('2 workloads · 1 flows')
+    expect(sourcesAsked()).toEqual(new Set(['istio']))
+  })
+
+  it("doesn't override an explicit source", async () => {
+    at('?source=beyla')
+    render(<App />)
+    await screen.findByText('No workload traffic observed in "default" yet.')
+    expect(sourcesAsked()).toEqual(new Set(['beyla']))
+    expect(url()).toBe('?source=beyla')
+  })
+
+  it('offers its namespaces when the default one is empty', async () => {
+    topology = (params) => (params.get('namespace')?.split(',').includes('mesh') ? ok(graph) : empty())
+    const user = userEvent.setup({ delay: null })
+    render(<App />)
+    await screen.findByText('No workload traffic observed in "default" yet.')
+    expect(screen.queryByText(/No traffic data found/)).not.toBeInTheDocument()
+
+    await user.click(screen.getByLabelText('Namespaces: default'))
+    await user.click(screen.getByRole('checkbox', { name: 'mesh' }))
+    await screen.findByText('2 workloads · 1 flows')
+  })
+
+  it('names both sources when no namespace is known', async () => {
+    namespaces = () => ok({ namespaces: [], all: ALL })
+    topology = empty
+    render(<App />)
+    const message = (await screen.findByText('No traffic data found.')).parentElement
+    expect(message).toHaveTextContent('Beyla (beyla_network_flow_bytes_total) or Istio (istio_requests_total')
+  })
+
+  it("still loads the graph, on the backend's own default, when the sources can't be listed", async () => {
+    sources = () => fail(502, '')
+    topology = () => ok(graph)
+    await renderLoadedGraph()
+    expect(sourcesAsked()).toEqual(new Set(['']))
+  })
+
+  it("treats an answer without a usable default as one that couldn't be read", async () => {
+    sources = () => ok({ sources: ['istio'] })
+    topology = () => ok(graph)
+    await renderLoadedGraph()
+    expect(sourcesAsked()).toEqual(new Set(['']))
+    expect(url()).toBe('')
+  })
+
+  it('offers the way back from a source without data', async () => {
+    at('?source=beyla')
+    const user = userEvent.setup({ delay: null })
+    render(<App />)
+    await screen.findByText('No workload traffic observed in "default" yet.')
+    expect(screen.getByRole('button', { name: 'Beyla (no data)' })).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Istio' }))
+    await screen.findByText('2 workloads · 1 flows')
+    expect(url()).toBe('?source=istio')
+    expect(screen.queryByRole('group', { name: 'Metrics source' })).not.toBeInTheDocument()
+  })
+
+  describe('while /api/sources hangs', () => {
+    let answer: (reply: Response) => void
+    let stopWaiting: () => void
+
+    beforeEach(() => {
+      sources = () => new Promise((resolve) => (answer = resolve))
+      topology = () => ok(graph)
+      // Only the app's wait is held back, for the test to end.
+      const realSetTimeout = window.setTimeout
+      vi.spyOn(window, 'setTimeout').mockImplementation(((run: () => void, ms?: number, ...args: unknown[]) => {
+        if (ms !== 5000) return realSetTimeout(run, ms, ...args)
+        stopWaiting = () => act(run)
+        return 0
+      }) as typeof setTimeout)
+    })
+
+    async function renderWithoutSources() {
+      const user = userEvent.setup({ delay: null })
+      render(<App />)
+      await screen.findByLabelText('Namespaces: default')
+      expect(topologyCalls()).toHaveLength(0)
+      stopWaiting()
+      await screen.findByText('2 workloads · 1 flows')
+      expect(sourcesAsked()).toEqual(new Set(['']))
+      return user
+    }
+
+    it("loads on the backend's own default, and moves to the right source on a late answer", async () => {
+      await renderWithoutSources()
+      await act(async () => answer(istioOnly()))
+      await until(() => expect(url()).toBe('?source=istio'))
+      await screen.findByText('2 workloads · 1 flows')
+      expect(topologyCalls().at(-1)?.get('source')).toBe('istio')
+    })
+
+    it("keeps a link's selection for the late answer", async () => {
+      at('?workload=default/a')
+      topology = (params) => (params.get('source') === 'istio' ? ok(graph) : empty())
+      render(<App />)
+      await screen.findByLabelText('Namespaces: default')
+      stopWaiting()
+      await screen.findByText('No workload traffic observed in "default" yet.')
+      expect(url()).toBe('?workload=default/a')
+
+      await act(async () => answer(istioOnly()))
+      await screen.findByRole('heading', { level: 2, name: 'a' })
+      expect(screen.queryByText(/not found in this graph/)).not.toBeInTheDocument()
+    })
+
+    it("doesn't let a late answer override a source chosen meanwhile", async () => {
+      await renderWithoutSources()
+      // The switch isn't there without sources; Back and Forward are.
+      at('?source=beyla')
+      act(() => {
+        window.dispatchEvent(new PopStateEvent('popstate'))
+      })
+      await until(() => expect(topologyCalls().at(-1)?.get('source')).toBe('beyla'))
+
+      await act(async () => answer(istioOnly()))
+      await screen.findByRole('button', { name: 'Beyla (no data)' })
+      expect(topologyCalls().at(-1)?.get('source')).toBe('beyla')
+      expect(url()).toBe('?source=beyla')
+    })
+
+    it('applies a late answer to a scope chosen meanwhile', async () => {
+      const user = await renderWithoutSources()
+      await user.click(screen.getByLabelText('Namespaces: default'))
+      await user.click(screen.getByRole('checkbox', { name: 'mesh' }))
+      await until(() => expect(topologyCalls().at(-1)?.get('namespace')).toBe('default,mesh'))
+
+      await act(async () => answer(istioOnly()))
+      await until(() => expect(topologyCalls().at(-1)?.get('source')).toBe('istio'))
+      expect(topologyCalls().at(-1)?.get('namespace')).toBe('default,mesh')
+      await until(() => expect(url()).toBe('?namespace=default,mesh&source=istio'))
+    })
+  })
+
+  it('keeps the graph refreshing while Overview retries the sources', async () => {
+    sources = () => fail(502, '')
+    topology = () => ok(graph)
+    const user = await renderLoadedGraph()
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    sources = never
+    await user.click(await screen.findByRole('button', { name: 'Try again' }))
+    await user.click(screen.getByRole('tab', { name: 'Graph' }))
+    const calls = topologyCalls().length
+    tick()
+    await until(() => expect(topologyCalls().length).toBeGreaterThan(calls))
   })
 })

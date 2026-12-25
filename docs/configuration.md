@@ -27,7 +27,7 @@ The UI keeps the current view in its URL, so you can reload it, bookmark it or s
 | --- | --- | --- | --- |
 | `namespace` | `shop,payments` | `default` | Namespaces shown, comma-separated. `all` for every namespace |
 | `protocol` | `http` | `all` | Protocol filter: `all`, `http`, `grpc` or `tcp` |
-| `source` | `istio` | the backend's default | Telemetry source: `beyla` or `istio` |
+| `source` | `istio` | `istio` if only Istio has data, otherwise `beyla` | Telemetry source: `beyla` or `istio`. The UI always writes `istio`, so a link keeps its source if the cluster later gains Beyla |
 | `tab` | `overview` | `graph` | Active tab |
 | `workload` | `shop/cart` | none | Selected Workload |
 | `flow` | `shop/web,shop/cart,http,8080` | none | Selected flow: source, target, protocol, port. Protocol and port are left out when the flow has none. The edge of a collapsed namespace adds the metric as a fifth field |

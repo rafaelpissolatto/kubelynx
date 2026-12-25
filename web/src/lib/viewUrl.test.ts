@@ -68,10 +68,19 @@ describe('view URL', () => {
     expect(write({ focus: 'off' })).toBe('')
   })
 
-  it("omits the source only when it is the backend's default", () => {
-    const view = { ...DEFAULTS, source: 'istio' }
-    expect(serialiseViewUrl(view, '', 'beyla')).toBe('?source=istio')
-    expect(serialiseViewUrl(view, '', 'istio')).toBe('')
+  // Istio stays explicit even as the default (issue #145): that default
+  // changes once the cluster gains Beyla, and a link must not.
+  it.each([
+    ['beyla', 'beyla', ''],
+    ['istio', 'beyla', '?source=istio'],
+    ['istio', 'istio', '?source=istio'],
+    ['beyla', 'istio', '?source=beyla'],
+    // Not known yet, or /api/sources failed.
+    ['', '', ''],
+    ['istio', '', '?source=istio'],
+    ['beyla', '', '?source=beyla'],
+  ])('writes source "%s" with default "%s" as "%s"', (source, defaultSource, search) => {
+    expect(serialiseViewUrl({ ...DEFAULTS, source }, '', defaultSource)).toBe(search)
   })
 
   it('keeps other parameters exactly as written and replaces its own', () => {
