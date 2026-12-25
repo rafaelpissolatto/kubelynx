@@ -40,3 +40,16 @@ To add a scenario:
 1. Add a folder under `fixtures/scenarios/`.
 2. Add the scenario to `SCENARIO_DATA` in `server.ts`.
 3. Add a row to the table above.
+
+## Measuring performance
+
+`perf/measure.ts` loads the `big` fixture in headless Chromium and prints the longest main-thread task, the time ten arrow-key pans take, the DOM size, and how busy the main thread is over 20 s (which spans a refresh). Run it by hand before and after a rendering change. It isn't part of CI, because the numbers only compare on one machine.
+
+```sh
+export CHROME_PATH=/path/to/chrome       # or pass --chrome; Chromium only
+npm run build && npm run perf            # the production build in dist/
+npm run perf -- --dist ../other/web/dist # another build, to compare
+npm run perf -- --url http://localhost:5173  # a running dev:fixtures server
+```
+
+Add `--runs 5` for more runs (3 by default; the median is reported), `--animation on|off` to force the traffic dots, or `--fixture <name>`. When it serves `dist/`, each refresh changes every rate slightly, as a real cluster would; the dev server repeats the same data, and its numbers include React's development overhead. Each pan waits for a frame, so ten can't take much less than 150 ms.

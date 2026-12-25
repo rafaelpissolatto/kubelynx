@@ -11,7 +11,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "fixtures:big": "node fixtures/big.ts"
+    "fixtures:big": "node fixtures/big.ts",
+    "perf": "node perf/measure.ts"
   },
   "dependencies": {
     "@xyflow/react": "^12.11.6",
