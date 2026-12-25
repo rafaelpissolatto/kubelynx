@@ -1,0 +1,114 @@
+{
+  "nodes": [
+    {
+      "id": "data/postgres",
+      "name": "postgres",
+      "namespace": "data",
+      "ownerKind": "StatefulSet"
+    },
+    {
+      "id": "data/redis",
+      "name": "redis",
+      "namespace": "data",
+      "ownerKind": "StatefulSet"
+    },
+    {
+      "id": "kube-system/coredns",
+      "name": "coredns",
+      "namespace": "kube-system",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/cart",
+      "name": "cart",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/checkout",
+      "name": "checkout",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    },
+    {
+      "id": "shop/web",
+      "name": "web",
+      "namespace": "shop",
+      "ownerKind": "Deployment"
+    }
+  ],
+  "edges": [
+    {
+      "source": "shop/web",
+      "target": "shop/cart",
+      "protocol": "TCP",
+      "port": "8080",
+      "rate": 52428.8,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"web\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"cart\",k8s_dst_namespace=\"shop\",transport=\"TCP\",dst_port=\"8080\"}[1m]))"
+    },
+    {
+      "source": "shop/web",
+      "target": "shop/checkout",
+      "protocol": "TCP",
+      "port": "8080",
+      "rate": 20480,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"web\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"checkout\",k8s_dst_namespace=\"shop\",transport=\"TCP\",dst_port=\"8080\"}[1m]))"
+    },
+    {
+      "source": "shop/checkout",
+      "target": "shop/cart",
+      "protocol": "TCP",
+      "port": "8080",
+      "rate": 4096,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"checkout\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"cart\",k8s_dst_namespace=\"shop\",transport=\"TCP\",dst_port=\"8080\"}[1m]))"
+    },
+    {
+      "source": "shop/cart",
+      "target": "data/redis",
+      "protocol": "TCP",
+      "port": "6379",
+      "rate": 10240,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"cart\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"redis\",k8s_dst_namespace=\"data\",transport=\"TCP\",dst_port=\"6379\"}[1m]))"
+    },
+    {
+      "source": "shop/checkout",
+      "target": "data/postgres",
+      "protocol": "TCP",
+      "port": "5432",
+      "rate": 8192,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"checkout\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"postgres\",k8s_dst_namespace=\"data\",transport=\"TCP\",dst_port=\"5432\"}[1m]))"
+    },
+    {
+      "source": "shop/web",
+      "target": "kube-system/coredns",
+      "protocol": "UDP",
+      "port": "53",
+      "rate": 512,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"web\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"coredns\",k8s_dst_namespace=\"kube-system\",transport=\"UDP\",dst_port=\"53\"}[1m]))"
+    },
+    {
+      "source": "shop/cart",
+      "target": "kube-system/coredns",
+      "protocol": "UDP",
+      "port": "53",
+      "rate": 256,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"cart\",k8s_src_namespace=\"shop\",k8s_dst_owner_name=\"coredns\",k8s_dst_namespace=\"kube-system\",transport=\"UDP\",dst_port=\"53\"}[1m]))"
+    },
+    {
+      "source": "data/postgres",
+      "target": "data/redis",
+      "protocol": "TCP",
+      "port": "6379",
+      "rate": 1024,
+      "metric": "bytes",
+      "query": "sum(rate(beyla_network_flow_bytes_total{k8s_src_owner_name=\"postgres\",k8s_src_namespace=\"data\",k8s_dst_owner_name=\"redis\",k8s_dst_namespace=\"data\",transport=\"TCP\",dst_port=\"6379\"}[1m]))"
+    }
+  ]
+}

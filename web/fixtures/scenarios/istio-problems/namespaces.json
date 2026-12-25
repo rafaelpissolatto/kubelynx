@@ -1,0 +1,9 @@
+{
+  "namespaces": [
+    "data",
+    "legacy",
+    "payments",
+    "shop"
+  ],
+  "all": "all"
+}

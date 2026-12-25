@@ -1,32 +1,42 @@
-# React + TypeScript + Vite
+# KubeLynx web
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The React UI. React 19, Vite, Vitest, oxlint.
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```sh
+npm ci
+npm run dev            # proxies /api to the backend on :8080
+npm run dev:fixtures   # no backend or cluster: /api is answered from fixtures/
+npm run lint && npm run build && npm test
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+To run it against a real cluster, see [docs/contributing/development.md](../docs/contributing/development.md).
+
+## Fixture mode
+
+`npm run dev:fixtures` answers `/api/*` from `fixtures/` instead of a backend. You can work on the UI and check it in a browser without kind, Prometheus or Go. Pick a scenario with `?fixture=` in the page URL. A banner at the bottom shows which one is active.
+
+| `?fixture=` | What it shows |
+| --- | --- |
+| `small` (default) | 6 Workloads, 8 Beyla flows across 3 namespaces |
+| `istio-problems` | Beyla and Istio data. Flows with errors (warning and critical), plaintext, mixed and unknown mTLS, and a Workload with no owner |
+| `big` | 326 Workloads and 1400+ flows across 9 namespaces, for layout and performance work. The page is very slow at this size (#126): turn off Traffic animation in the Display menu, Pause, or pick a few namespaces |
+| `empty` | No flows and no namespaces: the empty state |
+| `unreachable` | Prometheus is down: every endpoint that queries it returns 502 |
+| `flaky` | Same data as `small`, but topology fails in bursts: 2 successes, then 3 failures. Add `&refreshInterval=1000` to see the refresh warning appear and clear quickly. The count is shared by every tab on the dev server |
+
+An unknown name gets a 404 that lists the valid names, and the banner turns red.
+
+The fixture server handles `namespace`, `protocol`, `source` and `range` the way the backend does. That includes the backend's 400s, checked before any 502, and the echoed `range` in Go's duration format (`15m0s`). A missing or malformed fixture file is answered with a 500 that names it. It doesn't copy how Beyla classes ports as HTTP or gRPC: the protocol filter matches each flow's `protocol` field.
+
+How it works:
+
+- `fixtures/plugin.ts` is a Vite plugin. It's registered only in `--mode fixtures`, and only for the dev server. Production builds don't contain it; `fixtures/build.test.ts` checks that.
+- `fixtures/server.ts` maps each request to a response. It reads the scenario from `?fixture=` in the page URL, sent in the `Referer` header, so the app's code doesn't change. Keep `fixture` in the URL when you change how the app writes its URL (#124).
+- Files are named `scenarios/<name>/<endpoint>[.<source>].json`. A file not found there is read from `shared/`. Each file has the backend's response shape. `internal/api/fixtures_contract_test.go` decodes each one into the Go type and rejects unknown fields, so a backend change that breaks a fixture fails `go test`.
+- `fixtures/big.ts` generates `big` from a fixed seed. After changing it, run `npm run fixtures:big` and commit the output; a test fails if the committed files don't match.
+
+To add a scenario:
+
+1. Add a folder under `fixtures/scenarios/`.
+2. Add the scenario to `SCENARIO_DATA` in `server.ts`.
+3. Add a row to the table above.
