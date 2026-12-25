@@ -9,8 +9,8 @@ The canonical identity of a node in KubeLynx's graph — a Kubernetes owner obje
 _Avoid_: Service — see below, a distinct and currently unobserved concept.
 
 **Service**:
-The Kubernetes API object (`Service`) that provides stable networking/load-balancing in front of a workload. KubeLynx's data source (Beyla's network flow metrics) does not report Service identity at all — no Service name, no ClusterIP. The UI and docs must never label a graph node "Service"; a node is always a Workload.
-_Avoid_: Using this term for anything KubeLynx renders — reserve it strictly for the K8s API object, which is out of scope for the graph until/unless a data source that observes it is added.
+The Kubernetes API object (`Service`) that provides stable networking/load-balancing in front of a workload. Beyla's network flow metrics don't report Service identity at all — no Service name, no ClusterIP. Istio does (`destination_service_name`), and KubeLynx uses it for one thing only: to find the Workloads behind the Service when a request was rejected before a backend was picked (issue #130). The UI and docs must never label a graph node "Service"; a node is always a Workload.
+_Avoid_: Using this term for anything KubeLynx renders — reserve it strictly for the K8s API object, which is out of scope for the graph as a node (#92 tracks whether it should become one).
 
 **Flow security** (mTLS status):
 Whether a Flow's traffic was mutually-TLS-encrypted, as reported by Istio's `connection_security_policy` label. Only the Istio source can observe it; Beyla can't, so a Beyla Flow has no security value at all (absent, not "unknown"). One of:

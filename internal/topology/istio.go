@@ -3,6 +3,8 @@ package topology
 import (
 	"context"
 	"fmt"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,10 +21,11 @@ import (
 // identity on every one of these metrics lives in source_workload /
 // source_workload_namespace / destination_workload /
 // destination_workload_namespace; destination_service_name also exists but
-// is deliberately not used for node identity, per ADR 0002. None of these
-// metrics carries a destination-port label — confirmed against the lab
-// cluster's live series, not assumed — so Flow.Port is always "" for
-// source=istio.
+// is deliberately not used for node identity, per ADR 0002. It's only used
+// to find the Workloads behind a Service when the destination Workload is
+// unresolved (issue #130, see mapSample). None of these metrics carries a
+// destination-port label — confirmed against the lab cluster's live
+// series, not assumed — so Flow.Port is always "" for source=istio.
 const (
 	istioRequestsMetric    = "istio_requests_total"
 	istioTCPSentMetric     = "istio_tcp_sent_bytes_total"
@@ -33,6 +36,11 @@ const (
 	istioDstWorkloadLabel = "destination_workload"
 	istioDstNSLabel       = "destination_workload_namespace"
 	istioProtocolLabel    = "request_protocol"
+
+	// The destination Service, used only to find the Workloads behind it
+	// when destination_workload is unresolved (issue #130).
+	istioDstServiceNameLabel = "destination_service_name"
+	istioDstServiceNSLabel   = "destination_service_namespace"
 
 	// istioSecurityLabel carries the connection's security policy, read into
 	// Flow.Security (issue #90, ADR 0002 amendment). Verified against the
@@ -78,6 +86,12 @@ func (istioSource) enrichNodes(ctx context.Context, api promv1.API, nodes map[st
 	fillOwnerKinds(ctx, api, nodes)
 }
 
+// resolveServices finds the Workloads behind Services from kube-state-metrics
+// (see resolveServiceWorkloads).
+func (istioSource) resolveServices(ctx context.Context, api promv1.API, services []serviceRef) map[serviceRef][]Workload {
+	return resolveServiceWorkloads(ctx, api, services)
+}
+
 // buildQuery renders the PromQL for one BuildTopology call's namespaces/
 // protocol scope. protocol routes to only the matching metric family —
 // ProtocolHTTP/ProtocolGRPC scope istio_requests_total by its native
@@ -108,7 +122,17 @@ func istioRequestsQuery(namespaces []string, requestProtocol string) string {
 	if requestProtocol != "" {
 		extra = fmt.Sprintf(`%s=%q`, istioProtocolLabel, requestProtocol)
 	}
-	return istioMetricQuery(istioRequestsMetric, namespaces, extra)
+	query := istioMetricQuery(istioRequestsMetric, namespaces, extra)
+	if IsAllNamespaces(namespaces) {
+		return query
+	}
+	// A request the waypoint rejected before picking a backend pod has
+	// destination_workload_namespace "unknown", so only its Service's
+	// namespace can match the filter (issue #130).
+	return query + fmt.Sprintf(
+		` or rate(%s{%s=~"|unknown",%s=~%q,%s}[%s])`,
+		istioRequestsMetric, istioDstWorkloadLabel, istioDstServiceNSLabel, namespaceRegexPattern(namespaces), commaSuffixed(extra), window,
+	)
 }
 
 // istioTCPQuery renders the summed rate() query over
@@ -140,9 +164,13 @@ func istioMetricQuery(metricName string, namespaces []string, extraMatcher strin
 }
 
 // mapSample maps one istio_requests_total or istio_tcp_*_bytes_total
-// sample to its two Workload endpoints and flow-shape data. ok=false for a
-// sample missing or carrying "unknown" for any endpoint-identity label —
-// "unknown" is Istio's own placeholder for an endpoint ztunnel/the waypoint
+// sample to its two Workload endpoints and flow-shape data. A request
+// sample whose destination_workload is unresolved but whose destination
+// Service can be a Kubernetes Service comes back with dstService instead
+// of dst, for BuildTopology to count on the Workloads behind it (issue
+// #130). Otherwise ok=false for a sample missing or carrying "unknown" for
+// any endpoint-identity label — "unknown" is Istio's own placeholder for
+// an endpoint ztunnel/the waypoint
 // couldn't resolve (observed on the lab cluster for traffic leaving the
 // mesh), not a real Workload, so it's treated the same as Beyla's "missing
 // attribute" case: no edge drawn. security is the sample's
@@ -155,19 +183,43 @@ func (istioSource) mapSample(metric model.Metric) (mappedSample, bool) {
 	dstName := string(metric[istioDstWorkloadLabel])
 	dstNS := string(metric[istioDstNSLabel])
 
-	if !isResolvedIstioIdentity(srcName) || !isResolvedIstioIdentity(srcNS) ||
-		!isResolvedIstioIdentity(dstName) || !isResolvedIstioIdentity(dstNS) {
+	if !isResolvedIstioIdentity(srcName) || !isResolvedIstioIdentity(srcNS) {
 		return mappedSample{}, false
+	}
+	var dstService *serviceRef
+	switch {
+	case isResolvedIstioIdentity(dstName) && isResolvedIstioIdentity(dstNS):
+		// Resolved: the usual case.
+	case isResolvedIstioIdentity(dstName):
+		// A Workload with no namespace: not a rejected request.
+		return mappedSample{}, false
+	default:
+		// A request the waypoint rejected before picking a backend pod
+		// still names its Service: count it on the Workloads behind it
+		// (issue #130). TCP has no such case: an L4 deny never opens
+		// the connection.
+		svcName := string(metric[istioDstServiceNameLabel])
+		svcNS := string(metric[istioDstServiceNSLabel])
+		if string(metric[istioProtocolLabel]) == istioProtocolTCP ||
+			!isResolvedIstioIdentity(svcName) || !isKubernetesServiceName(svcName) ||
+			!isResolvedIstioIdentity(svcNS) {
+			return mappedSample{}, false
+		}
+		dstService = &serviceRef{namespace: svcNS, name: svcName}
 	}
 
 	// No destination-port label exists on these metrics (verified on the
 	// lab mesh; docs/architecture/telemetry-sources.md).
 	m := mappedSample{
 		src:        Workload{ID: workloadID(srcNS, srcName), Name: srcName, Namespace: srcNS},
-		dst:        Workload{ID: workloadID(dstNS, dstName), Name: dstName, Namespace: dstNS},
 		protocol:   string(metric[istioProtocolLabel]),
 		metricKind: MetricRequests,
 		security:   string(metric[istioSecurityLabel]),
+	}
+	if dstService != nil {
+		m.dstService = dstService
+	} else {
+		m.dst = Workload{ID: workloadID(dstNS, dstName), Name: dstName, Namespace: dstNS}
 	}
 	if m.protocol == istioProtocolTCP {
 		m.metricKind = MetricBytes
@@ -199,6 +251,18 @@ func outcomeClass(responseCode, grpcStatus string) string {
 	return []string{Outcome1xx, Outcome2xx, Outcome3xx, Outcome4xx, Outcome5xx}[code/100-1]
 }
 
+// serviceNamePattern is a DNS-1035 label, the form every Kubernetes
+// Service name takes.
+var serviceNamePattern = regexp.MustCompile(`^[a-z]([-a-z0-9]*[a-z0-9])?$`)
+
+// isKubernetesServiceName reports whether v can name a Kubernetes Service.
+// Egress to a ServiceEntry host also reports destination_workload
+// "unknown", with the host (api.example.com) as destination_service_name;
+// no EndpointSlice is named after it, so it isn't looked up (issue #130).
+func isKubernetesServiceName(v string) bool {
+	return len(v) <= 63 && serviceNamePattern.MatchString(v)
+}
+
 // isResolvedIstioIdentity reports whether v is a usable workload/namespace
 // identity value — neither missing nor Istio's literal "unknown" sentinel.
 func isResolvedIstioIdentity(v string) bool {
@@ -208,14 +272,19 @@ func isResolvedIstioIdentity(v string) bool {
 // edgeQuery renders the drill-down PromQL for one aggregated Istio edge.
 // cardinality is accepted for querySource symmetry with beylaSource but
 // unused — Istio flows never carry a port (see mapSample), so there's
-// nothing for port-cardinality folding to bound.
-func (istioSource) edgeQuery(src, dst Workload, protocol, port string, _ PortCardinality) string {
-	matchers := []string{
+// nothing for port-cardinality folding to bound. services adds, per
+// Service, the series of requests rejected before a backend was picked
+// (issue #130). For a Service split across several Workloads, that part
+// returns the Service's whole rejected rate, not this edge's share.
+func (istioSource) edgeQuery(src, dst Workload, protocol, port string, _ PortCardinality, services []serviceRef) string {
+	srcMatchers := []string{
 		fmt.Sprintf("%s=%s", istioSrcWorkloadLabel, strconv.Quote(src.Name)),
 		fmt.Sprintf("%s=%s", istioSrcNSLabel, strconv.Quote(src.Namespace)),
+	}
+	matchers := append(slices.Clone(srcMatchers),
 		fmt.Sprintf("%s=%s", istioDstWorkloadLabel, strconv.Quote(dst.Name)),
 		fmt.Sprintf("%s=%s", istioDstNSLabel, strconv.Quote(dst.Namespace)),
-	}
+	)
 	joined := strings.Join(matchers, ",")
 
 	if protocol == istioProtocolTCP {
@@ -224,9 +293,18 @@ func (istioSource) edgeQuery(src, dst Workload, protocol, port string, _ PortCar
 			istioTCPSentMetric, joined, window, istioTCPReceivedMetric, joined, window,
 		)
 	}
+	var protocolMatcher []string
 	if protocol != "" {
-		matchers = append(matchers, fmt.Sprintf("%s=%s", istioProtocolLabel, strconv.Quote(protocol)))
-		joined = strings.Join(matchers, ",")
+		protocolMatcher = []string{fmt.Sprintf("%s=%s", istioProtocolLabel, strconv.Quote(protocol))}
 	}
-	return fmt.Sprintf("sum(rate(%s{%s}[%s]))", istioRequestsMetric, joined, window)
+	terms := []string{fmt.Sprintf("rate(%s{%s}[%s])", istioRequestsMetric, strings.Join(append(matchers, protocolMatcher...), ","), window)}
+	for _, svc := range services {
+		rejected := append(slices.Clone(srcMatchers),
+			fmt.Sprintf(`%s=~"|unknown"`, istioDstWorkloadLabel),
+			fmt.Sprintf("%s=%s", istioDstServiceNameLabel, strconv.Quote(svc.name)),
+			fmt.Sprintf("%s=%s", istioDstServiceNSLabel, strconv.Quote(svc.namespace)),
+		)
+		terms = append(terms, fmt.Sprintf("rate(%s{%s}[%s])", istioRequestsMetric, strings.Join(append(rejected, protocolMatcher...), ","), window))
+	}
+	return "sum(" + strings.Join(terms, " or ") + ")"
 }

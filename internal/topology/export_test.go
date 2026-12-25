@@ -13,3 +13,12 @@ func SetOwnerKindTimeout(t *testing.T, d time.Duration) {
 	ownerKindTimeout = d
 	t.Cleanup(func() { ownerKindTimeout = old })
 }
+
+// SetServiceLookupTimeout shortens the kube-state-metrics Service lookup
+// timeout for one test.
+func SetServiceLookupTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	old := serviceLookupTimeout
+	serviceLookupTimeout = d
+	t.Cleanup(func() { serviceLookupTimeout = old })
+}
