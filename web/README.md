@@ -31,7 +31,7 @@ The fixture server handles `namespace`, `protocol`, `source` and `range` the way
 How it works:
 
 - `fixtures/plugin.ts` is a Vite plugin. It's registered only in `--mode fixtures`, and only for the dev server. Production builds don't contain it; `fixtures/build.test.ts` checks that.
-- `fixtures/server.ts` maps each request to a response. It reads the scenario from `?fixture=` in the page URL, sent in the `Referer` header, so the app's code doesn't change. Keep `fixture` in the URL when you change how the app writes its URL (#124).
+- `fixtures/server.ts` maps each request to a response. It reads the scenario from `?fixture=` in the page URL, sent in the `Referer` header, so the app's code doesn't change. The app keeps `fixture` when it writes its own URL parameters (`src/lib/viewUrl.ts`).
 - Files are named `scenarios/<name>/<endpoint>[.<source>].json`. A file not found there is read from `shared/`. Each file has the backend's response shape. `internal/api/fixtures_contract_test.go` decodes each one into the Go type and rejects unknown fields, so a backend change that breaks a fixture fails `go test`.
 - `fixtures/big.ts` generates `big` from a fixed seed. After changing it, run `npm run fixtures:big` and commit the output; a test fails if the committed files don't match.
 

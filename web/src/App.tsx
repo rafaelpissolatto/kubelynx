@@ -57,6 +57,7 @@ import { SourceSelector } from './components/SourceSelector'
 import { FlowsTable } from './components/FlowsTable'
 import { FlowDetailPanel } from './components/FlowDetailPanel'
 import { SettingsMenu } from './components/SettingsMenu'
+import { CopyLink } from './components/CopyLink'
 import { DisplayMenu } from './components/DisplayMenu'
 import { RefreshStatus } from './components/RefreshStatus'
 import { HEALTHY, isFailing, refreshHealth } from './lib/refreshHealth'
@@ -84,6 +85,17 @@ import { OverviewPage } from './components/OverviewPage'
 import { ViewTabs } from './components/ViewTabs'
 import type { OverviewState } from './lib/overview'
 import { viewPanelId, viewTabId, type ViewTab } from './lib/tabs'
+import {
+  DEFAULT_PROTOCOL,
+  hasViewParams,
+  parseRefreshInterval,
+  parseViewUrl,
+  resolveSelection,
+  shareableSearch,
+  type ViewSelection,
+  type ViewState,
+} from './lib/viewUrl'
+import { useViewUrl } from './lib/useViewUrl'
 import { useDocumentVisible } from './lib/useDocumentVisible'
 import {
   clampFlowsPanelWidth,
@@ -138,14 +150,13 @@ const SEARCH_JUMP_DURATION_MS = 300
 // Viewport animation for keyboard pan/zoom (0 under reduced motion).
 const CANVAS_KEY_DURATION_MS = 120
 const PROBLEMS_NOTICE_MS = 3000
+const LINK_NOTICE_MS = 6000
 
 const PROBLEM_FILTER_TITLES: Record<ProblemKind, string> = {
   erroring: 'Flows with errors',
   plaintext: 'Plaintext or mixed mTLS flows',
 }
 
-const DEFAULT_NAMESPACE = 'default'
-const DEFAULT_PROTOCOL: ProtocolFilterValue = 'all'
 // Only used until /api/config answers (or if it fails): the backend's
 // --refresh-interval, 15s by default, is the real source of truth.
 const DEFAULT_REFRESH_INTERVAL_MS = 15000
@@ -162,8 +173,9 @@ type ErrorKind = 'unreachable' | 'invalid' | 'unknown'
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; kind: ErrorKind; message: string }
-  // fetchedAt drives the header's "updated Ns ago" (issue #74).
-  | { status: 'ready'; nodes: Node[]; edges: Edge[]; graph: Graph; view: CollapsedView; fetchedAt: number }
+  // fetchedAt drives the header's "updated Ns ago" (issue #74); scope is the
+  // graphScopeKey it was loaded for, which can lag a change by a render.
+  | { status: 'ready'; scope: string; nodes: Node[]; edges: Edge[]; graph: Graph; view: CollapsedView; fetchedAt: number }
 
 // `/` focuses search from anywhere except a place the user is typing.
 function isTextEntry(target: EventTarget | null): boolean {
@@ -275,10 +287,8 @@ function classifyTopologyError(err: unknown): { kind: ErrorKind; message: string
 }
 
 function App() {
-  const [selectedNamespaces, setSelectedNamespaces] = useState(() => {
-    const raw = new URLSearchParams(window.location.search).get('namespace')
-    return raw ? raw.split(',') : [DEFAULT_NAMESPACE]
-  })
+  const [linkedView] = useState(() => parseViewUrl(window.location.search))
+  const [selectedNamespaces, setSelectedNamespaces] = useState(linkedView.namespaces)
   const [namespaces, setNamespaces] = useState<string[]>([])
   // Distinguishes "haven't heard back from /api/namespaces yet" from "heard
   // back, and it's empty" — the latter, combined with a zero-node topology
@@ -295,23 +305,19 @@ function App() {
   const [namespaceWarnThreshold, setNamespaceWarnThreshold] = useState(0)
   const [errorThresholds, setErrorThresholds] = useState<ErrorThresholds>(DEFAULT_ERROR_THRESHOLDS)
   const [protocols, setProtocols] = useState<ProtocolFilterValue[]>([DEFAULT_PROTOCOL])
-  const [protocol, setProtocol] = useState<ProtocolFilterValue>(() => {
-    return new URLSearchParams(window.location.search).get('protocol') || DEFAULT_PROTOCOL
-  })
+  const [protocol, setProtocol] = useState<ProtocolFilterValue>(linkedView.protocol)
   const [sources, setSources] = useState<SourceFilter[]>([])
   // Empty until either a ?source= URL override or /api/sources' `default`
   // field resolves it (see the fetchSources effect below) — unlike protocol,
   // there's no source value the frontend can assume is always valid before
   // hearing back from the backend, so this starts unset rather
   // than guessing "beyla".
-  const [source, setSource] = useState<SourceFilter>(() => {
-    return new URLSearchParams(window.location.search).get('source') || ''
-  })
+  const [source, setSource] = useState<SourceFilter>(linkedView.source)
+  const [defaultSource, setDefaultSource] = useState<SourceFilter>('')
   const [state, setState] = useState<LoadState>({ status: 'loading' })
   // The top-level view: Graph keeps the pre-tabs experience (and is the
-  // default), Overview is the cluster-wide summary. Tab state is component
-  // state only — no URL, per issue #124's exclusion.
-  const [activeTab, setActiveTab] = useState<ViewTab>('graph')
+  // default), Overview is the cluster-wide summary.
+  const [activeTab, setActiveTab] = useState<ViewTab>(linkedView.tab)
   // Overview's own cluster-wide topology response (namespace = the "all"
   // sentinel), fetched only while the Overview tab is active so the two tabs
   // never poll in parallel.
@@ -332,6 +338,13 @@ function App() {
   // flag; renderedNodes below derives that flag from it. Independent of
   // selectedFlowId: a workload and one of its flows can be selected at once.
   const [selectedWorkloadId, setSelectedWorkloadId] = useState<string | null>(null)
+  // A selection from the URL (a link, or Back/Forward) that still has to be
+  // checked against its graph; null once it has been. A failed load leaves it
+  // waiting for a refresh to succeed.
+  const [pendingSelection, setPendingSelection] = useState<ViewSelection | null>(
+    linkedView.workload || linkedView.flow ? linkedView : null,
+  )
+  const [linkNotice, setLinkNotice] = useState<string | null>(null)
   // Search (issue #77): the raw query, and the workload last stepped to with
   // Enter — an ID rather than an index, so a refresh that adds or drops
   // matches doesn't shift which one the next Enter moves on from.
@@ -340,16 +353,15 @@ function App() {
   const searchInputRef = useRef<HTMLInputElement>(null)
   // Focus mode (issue #77) around the selected workload; on by default,
   // toggled from the Workload panel along with its caller/dependency depth.
-  const [focusMode, setFocusMode] = useState(loadFocusMode)
-  const [focusDepth, setFocusDepth] = useState(loadFocusDepth)
+  const [focusMode, setFocusMode] = useState(() => (linkedView.workload ? linkedView.focus !== 'off' : loadFocusMode()))
+  const [focusDepth, setFocusDepth] = useState(() =>
+    linkedView.workload && linkedView.focus !== 'off' ? linkedView.focus : loadFocusDepth(),
+  )
   const [flowInstance, setFlowInstance] = useState<ReactFlowInstance | null>(null)
   // The backend's --refresh-interval (see the /api/config effect below) sets
   // the default; ?refreshInterval=<ms> overrides it, same convention as
   // ?namespace=.
-  const [refreshIntervalOverrideMs] = useState(() => {
-    const raw = Number(new URLSearchParams(window.location.search).get('refreshInterval'))
-    return raw > 0 ? raw : null
-  })
+  const [refreshIntervalOverrideMs] = useState(() => parseRefreshInterval(window.location.search))
   const [refreshIntervalMs, setRefreshIntervalMs] = useState(
     refreshIntervalOverrideMs ?? DEFAULT_REFRESH_INTERVAL_MS,
   )
@@ -392,9 +404,12 @@ function App() {
   const [bandArrangement, setBandArrangement] = useState<BandArrangement>(loadBandArrangement)
   // Display ▾ (issue #76): applied on top of the laid-out graph, never fed
   // into layout or the fetch, so changing one never re-runs either.
-  const [displayOptions, setDisplayOptions] = useState<DisplayOptions>(loadDisplayOptions)
+  const [displayOptions, setDisplayOptions] = useState<DisplayOptions>(() => {
+    const saved = loadDisplayOptions()
+    return hasViewParams(window.location.search) ? { ...saved, problemsOnly: linkedView.problemsOnly } : saved
+  })
   // The header count filtering the flows table, if any.
-  const [problemFilter, setProblemFilter] = useState<ProblemKind | null>(null)
+  const [problemFilter, setProblemFilter] = useState<ProblemKind | null>(linkedView.problemFilter)
   // When "Show only problems" was last turned on with nothing to show.
   const [problemsNoticeAt, setProblemsNoticeAt] = useState<number | null>(null)
   // Persisted positions and ELK routes (issues #43, #39) for the layout on
@@ -472,7 +487,10 @@ function App() {
   const handleDisplayOptionsChange = useCallback(
     (next: DisplayOptions) => {
       setDisplayOptions(next)
-      saveDisplayOptions(next)
+      // A link's problems view isn't this viewer's preference until they
+      // toggle it themselves.
+      const toggled = next.problemsOnly !== displayOptions.problemsOnly
+      saveDisplayOptions(toggled ? next : { ...next, problemsOnly: loadDisplayOptions().problemsOnly })
       if (!next.problemsOnly) {
         setProblemsNoticeAt(null)
       } else if (!displayOptions.problemsOnly) {
@@ -491,6 +509,12 @@ function App() {
     const id = setTimeout(() => setProblemsNoticeAt(null), PROBLEMS_NOTICE_MS)
     return () => clearTimeout(id)
   }, [problemsNoticeAt])
+
+  useEffect(() => {
+    if (linkNotice === null) return
+    const id = setTimeout(() => setLinkNotice(null), LINK_NOTICE_MS)
+    return () => clearTimeout(id)
+  }, [linkNotice])
 
   useEffect(() => {
     let cancelled = false
@@ -536,6 +560,7 @@ function App() {
       .then((res) => {
         if (cancelled) return
         setSources(res.sources)
+        setDefaultSource(res.default)
         // A ?source= URL override (or a selection already in flight) wins
         // over the backend's default — only fills in the default when
         // nothing has picked a source yet.
@@ -562,6 +587,11 @@ function App() {
       : { width: window.innerWidth, height: window.innerHeight }
   }, [])
 
+  // Identifies the Graph tab's loaded view. A background refresh keeps the
+  // same key; a namespace/protocol/source/band change (or the first load)
+  // gets a full one.
+  const graphScopeKey = `${namespaceParam}|${protocol}|${source}|${bandArrangement}`
+
   // A failed background refresh doesn't replace the last-rendered graph with
   // an error screen — it just logs and leaves the graph as-is; the
   // unreachable/invalid/empty states above only ever come from the initial
@@ -576,6 +606,7 @@ function App() {
           saveLayoutMemory(namespaceParam, memory)
           setState((prev) => ({
             status: 'ready',
+            scope: graphScopeKey,
             ...result,
             nodes: prev.status === 'ready' ? keepDraggedPositions(prev.nodes, result.nodes) : result.nodes,
           }))
@@ -588,13 +619,8 @@ function App() {
           if (!cancelledRef.current && collapsedRef.current === collapsed) dispatchGraphHealth('failed')
         })
     },
-    [namespaceParam, protocol, source, bandArrangement, canvasSize],
+    [namespaceParam, protocol, source, bandArrangement, graphScopeKey, canvasSize],
   )
-
-  // Identifies the Graph tab's loaded view. A background refresh keeps the
-  // same key; a namespace/protocol/source/band change (or the first load)
-  // gets a full one.
-  const graphScopeKey = `${namespaceParam}|${protocol}|${source}|${bandArrangement}`
 
   useEffect(() => {
     if (activeTab !== 'graph') return
@@ -630,7 +656,7 @@ function App() {
         layoutMemoryRef.current = memory
         saveLayoutMemory(namespaceParam, memory)
         graphLoadedKey.current = graphScopeKey
-        setState({ status: 'ready', ...result })
+        setState({ status: 'ready', scope: graphScopeKey, ...result })
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -642,6 +668,57 @@ function App() {
       cancelled = true
     }
   }, [activeTab, graphScopeKey, namespaceParam, protocol, source, bandArrangement, canvasSize, refreshInBackground])
+
+  // Checked only against the graph the URL asked for. Before the source is
+  // known that isn't final yet: the default filling in reloads the graph.
+  // Adjusted during render, so Back never paints the previous selection.
+  const graphSettled = state.status === 'ready' && state.scope === graphScopeKey
+  if (pendingSelection && state.status === 'ready' && graphSettled && (source || sourcesError)) {
+    const { graph, view } = state
+    const { workload, flow, notice } = resolveSelection(
+      pendingSelection,
+      (id) => graph.nodes.some((node) => node.id === id),
+      (id) => view.merged.has(id) || graph.edges.some((edge) => flowId(edge) === id),
+    )
+    setSelectedWorkloadId(workload)
+    setSelectedFlowId(flow)
+    setLinkNotice(notice)
+    setPendingSelection(null)
+  }
+
+  const { workload: urlWorkload, flow: urlFlow } = pendingSelection ?? {
+    workload: selectedWorkloadId,
+    flow: selectedFlowId,
+  }
+  const urlView = useMemo<ViewState>(
+    () => ({
+      namespaces: namespaceParam.split(','),
+      protocol,
+      source,
+      tab: activeTab,
+      workload: urlWorkload,
+      flow: urlFlow,
+      focus: focusMode ? focusDepth : 'off',
+      problemsOnly: displayOptions.problemsOnly,
+      problemFilter,
+    }),
+    [namespaceParam, protocol, source, activeTab, urlWorkload, urlFlow, focusMode, focusDepth, displayOptions, problemFilter],
+  )
+  // Back/Forward: a change of scope reloads the graph as usual, and a
+  // selection alone is checked against the one on screen without a fetch.
+  useViewUrl(urlView, defaultSource, graphSettled && pendingSelection === null, (next) => {
+    setSelectedNamespaces(next.namespaces)
+    setProtocol(next.protocol)
+    setSource(next.source || defaultSource)
+    setActiveTab(next.tab)
+    setPendingSelection({ workload: next.workload, flow: next.flow })
+    if (next.workload) {
+      setFocusMode(next.focus !== 'off')
+      if (next.focus !== 'off') setFocusDepth(next.focus)
+    }
+    setDisplayOptions((prev) => ({ ...prev, problemsOnly: next.problemsOnly }))
+    setProblemFilter(next.problemFilter)
+  })
 
   const documentVisible = useDocumentVisible()
   const wasVisibleRef = useRef(documentVisible)
@@ -939,6 +1016,20 @@ function App() {
     )
   }
 
+  // A selection still waiting on a link's graph doesn't follow the user to
+  // another one, just as a made selection doesn't.
+  function changeScope<T>(apply: (next: T) => void) {
+    return (next: T) => {
+      setPendingSelection(null)
+      apply(next)
+    }
+  }
+
+  function currentLink(): string {
+    const { origin, pathname, search, hash } = window.location
+    return `${origin}${pathname}${shareableSearch(urlView, search, defaultSource)}${hash}`
+  }
+
   function handleFocusModeChange(on: boolean) {
     setFocusMode(on)
     saveFocusMode(on)
@@ -1171,7 +1262,7 @@ function App() {
   // window also re-fits the arrangement.
   function handleRearrange() {
     if (state.status !== 'ready') return
-    const { graph, view, fetchedAt } = state
+    const { scope: loadedScope, graph, view, fetchedAt } = state
     if (layoutMemoryRef.current.scope) clearNodePositions(layoutMemoryRef.current.scope)
     planLayout(view.graph, bandArrangement, canvasSize(), null, workloadPorts(graph)).then((plan) => {
       const scope = positionScopeKey(namespaceParam, plan.arrangementKey)
@@ -1179,7 +1270,7 @@ function App() {
       const { nodes, edges, positions, routes } = finishLayout(plan)
       layoutMemoryRef.current = { scope, shapeKey: plan.shapeKey, positions: positionsToRecord(positions), routes }
       saveLayoutMemory(namespaceParam, layoutMemoryRef.current)
-      setState({ status: 'ready', nodes, edges, graph, view, fetchedAt })
+      setState({ status: 'ready', scope: loadedScope, nodes, edges, graph, view, fetchedAt })
     })
   }
 
@@ -1187,13 +1278,13 @@ function App() {
     collapsedRef.current = next
     saveCollapsedNamespaces(namespaceParam, next)
     if (state.status !== 'ready') return
-    const { graph, fetchedAt } = state
+    const { scope, graph, fetchedAt } = state
     layoutTopology(graph, namespaceParam, bandArrangement, canvasSize(), layoutMemoryRef, next).then(
       ({ memory, ...result }) => {
         if (collapsedRef.current !== next) return
         layoutMemoryRef.current = memory
         saveLayoutMemory(namespaceParam, memory)
-        setState({ status: 'ready', ...result, fetchedAt })
+        setState({ status: 'ready', scope, ...result, fetchedAt })
       },
     )
   }
@@ -1253,12 +1344,12 @@ function App() {
               allValue={allNamespacesValue}
               warnThreshold={namespaceWarnThreshold}
               selected={selectedNamespaces}
-              onChange={setSelectedNamespaces}
+              onChange={changeScope(setSelectedNamespaces)}
             />
           )}
-          <SourceSelector sources={sources} selected={source} onChange={setSource} />
+          <SourceSelector sources={sources} selected={source} onChange={changeScope(setSource)} />
           {activeTab === 'graph' && (
-            <ProtocolFilter protocols={protocols} selected={protocol} onChange={setProtocol} />
+            <ProtocolFilter protocols={protocols} selected={protocol} onChange={changeScope(setProtocol)} />
           )}
         </div>
         {activeTab === 'graph' && (
@@ -1331,6 +1422,7 @@ function App() {
           />
         </div>
         <div className="app__zone app__zone--settings">
+          <CopyLink getLink={currentLink} />
           <SettingsMenu
             theme={theme}
             onThemeChange={handleThemeChange}
@@ -1386,7 +1478,7 @@ function App() {
               onPointerDown={hasGraph ? handleCanvasPointerDown : undefined}
             >
               <div className="app__notice" role="status">
-                {problemsNoticeAt !== null && 'No problem flows right now'}
+                {problemsNoticeAt !== null ? 'No problem flows right now' : linkNotice}
               </div>
               {state.status === 'loading' && (
                 <div className="app__status app__status--loading">
