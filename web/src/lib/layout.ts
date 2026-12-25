@@ -1,5 +1,5 @@
 import type { ElkNode } from 'elkjs/lib/elk-api.js'
-import type { Edge, Node } from '@xyflow/react'
+import { Position, type Edge, type Node } from '@xyflow/react'
 import { flowId, type Flow, type Graph, type Workload } from './topology'
 import type { BandArrangement } from './bandArrangement'
 import { bandShapeKey, placeBands, resolveBandShape, type BandShape, type Size } from './bandPacking'
@@ -404,6 +404,24 @@ function elkSubgraph(id: string, workloads: Workload[], flows: Flow[], sizes: Ma
   }
 }
 
+// What React Flow otherwise learns by mounting a node and measuring it. Every
+// box's size is computed here anyway, so handing it over means a node that is
+// out of view never has to be mounted, and a refresh doesn't unmount every
+// edge while the nodes are measured again (issue #126). Rounded as the DOM
+// reports it (offsetWidth), or React Flow would report a size change.
+function measuredSize({ width, height }: Size): { width: number; height: number } {
+  return { width: Math.round(width), height: Math.round(height) }
+}
+
+// Where WorkloadNode's two (invisible) handles sit. Only their existence
+// matters: FloatingEdge attaches edges by box geometry.
+function workloadHandles({ width, height }: Size): Node['handles'] {
+  return [
+    { type: 'target', position: Position.Left, x: 0, y: height / 2 },
+    { type: 'source', position: Position.Right, x: width, y: height / 2 },
+  ]
+}
+
 type BandLayout = { namespace: string; layout: ElkNode; width: number; height: number }
 
 // Everything layout needs that depends only on the graph and the canvas —
@@ -541,6 +559,8 @@ export function finishLayout(
     // pointerEvents 'none' so the band body never blocks panning or the
     // workloads it contains; only its header opts back in (App.css).
     style: { width: band.width, height: band.height, pointerEvents: 'none' },
+    measured: measuredSize(band),
+    handles: [],
     data: { namespace: band.namespace },
     selectable: false,
     // Draggable only by its header strip (see NamespaceBand); dragging it
@@ -555,6 +575,8 @@ export function finishLayout(
     type: 'workload',
     position: positions.get(workload.id) ?? { x: 0, y: 0 },
     style: { ...sizes.get(workload.id)! },
+    measured: measuredSize(sizes.get(workload.id)!),
+    handles: workloadHandles(sizes.get(workload.id)!),
     data: { workload, ports: ports.get(workload.id) ?? [] },
   }))
 
@@ -640,6 +662,7 @@ export function syncNamespaceBands(prevNodes: Node[], nodes: Node[]): Node[] {
         ...node,
         position: { x: fit.x, y: fit.y },
         style: { ...node.style, width: fit.width, height: fit.height },
+        measured: measuredSize(fit),
       }
     })
   }

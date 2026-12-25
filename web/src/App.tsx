@@ -70,6 +70,7 @@ import { WorkloadSearch } from './components/WorkloadSearch'
 import { SemanticZoom, ZoomReadout } from './components/ZoomControls'
 import { canvasKeyAction } from './lib/canvasKeys'
 import { FloatingEdge } from './components/FloatingEdge'
+import { DetouringEdges } from './components/DetouringEdges'
 import { SecurityLegend } from './components/SecurityLegend'
 import { legendStyles } from './lib/flowSecurity'
 import { DEFAULT_ERROR_THRESHOLDS, errorLegendSeverities, type ErrorThresholds } from './lib/flowErrors'
@@ -125,7 +126,10 @@ import {
   type NodePositionMap,
 } from './lib/nodePositions'
 import { keepDraggedPositions } from './lib/dragRefresh'
+import { keepUnchangedNodes } from './lib/keepUnchanged'
+import { CULL_ABOVE_NODES } from './lib/largeGraph'
 import { layoutLatest } from './lib/layoutLatest'
+import { useKeepCanvasFocus } from './lib/useKeepCanvasFocus'
 import type { EdgeRoute } from './lib/edgeRoute'
 import {
   EdgeDisplayContext,
@@ -445,6 +449,7 @@ function App() {
   // The graph pane: its size drives the 'auto' band shape (issue #81), and
   // it takes keyboard focus for panning and zooming.
   const canvasRef = useRef<HTMLElement>(null)
+  const keepCanvasFocus = useKeepCanvasFocus(canvasRef)
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -627,7 +632,10 @@ function App() {
             status: 'ready',
             scope: graphScopeKey,
             ...result,
-            nodes: prev.status === 'ready' ? keepDraggedPositions(prev.nodes, result.nodes) : result.nodes,
+            nodes:
+              prev.status === 'ready'
+                ? keepUnchangedNodes(prev.nodes, keepDraggedPositions(prev.nodes, result.nodes))
+                : result.nodes,
           }))
           dispatchGraphHealth('succeeded')
         })
@@ -1143,6 +1151,14 @@ function App() {
   // "misconfigured" warning.
   const noTrafficEverObserved = namespacesLoaded && namespaces.length === 0
   const hasGraph = state.status === 'ready' && state.nodes.length > 0
+  const cullOffscreen = renderedNodes.length > CULL_ABOVE_NODES
+
+  // React Flow's own first fit waits for a node to mount, which never happens
+  // when culling leaves none in the not-yet-fitted view.
+  function handleFlowInit(instance: ReactFlowInstance) {
+    setFlowInstance(instance)
+    void instance.fitView()
+  }
 
   // Drags widen the panel toward the left (the handle sits on its left
   // edge), so a decreasing clientX as the pointer moves left translates to
@@ -1551,6 +1567,7 @@ function App() {
                       nodeTypes={nodeTypes}
                       edgeTypes={edgeTypes}
                       fitView
+                      onlyRenderVisibleElements={cullOffscreen}
                       minZoom={stackedLayout ? STACKED_MIN_ZOOM : undefined}
                       proOptions={{ hideAttribution: true }}
                       selectNodesOnDrag={false}
@@ -1558,8 +1575,10 @@ function App() {
                       onNodeDragStop={handleNodeDragStop}
                       onEdgeClick={handleEdgeClick}
                       onPaneClick={clearSelection}
-                      onInit={setFlowInstance}
+                      onInit={handleFlowInit}
+                      onMove={keepCanvasFocus}
                     >
+                      {cullOffscreen && <DetouringEdges edges={renderedEdges} onEdgeClick={handleEdgeClick} />}
                       <Background color="var(--rf-background-dot)" />
                       <SemanticZoom target={canvasRef} />
                       <Controls showInteractive={false}>
