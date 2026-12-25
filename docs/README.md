@@ -1,7 +1,7 @@
 # KubeLynx documentation
 
 **Using KubeLynx**
-- [Install](install.md): prerequisites, Helm, Prometheus auth, port tuning
+- [Install](install.md): a path for each starting point, checking that it works, Prometheus auth, port tuning
 - [Configuration](configuration.md): backend flags and defaults
 - [Chart values reference](../charts/kubelynx/README.md), generated from `values.yaml`
 
