@@ -73,7 +73,7 @@ describe('DisplayMenu: Show only problems', () => {
   it('turns the problems view on', async () => {
     const user = userEvent.setup({ delay: null })
     const onChange = vi.fn()
-    render(<DisplayMenu options={DEFAULT_DISPLAY_OPTIONS} onChange={onChange} />)
+    render(<DisplayMenu drawnFlows={1} autoAnimation options={DEFAULT_DISPLAY_OPTIONS} onChange={onChange} />)
     await user.click(screen.getByRole('button', { name: /Display/ }))
     const group = screen.getByRole('group', { name: 'Show only problems' })
     await user.click(group.querySelector('button[aria-pressed="false"]')!)

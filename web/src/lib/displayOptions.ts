@@ -21,11 +21,20 @@ export const EDGE_LABEL_MODES: EdgeLabelMode[] = ['none', 'rate', 'port']
 export type LowTrafficCutoff = 0 | 25 | 50 | 75
 export const LOW_TRAFFIC_CUTOFFS: LowTrafficCutoff[] = [0, 25, 50, 75]
 
+// 'auto' animates until the graph has too many flows for it (issue #126);
+// 'on' and 'off' are the user's own choice and always win.
+export type TrafficAnimation = 'auto' | 'on' | 'off'
+export const TRAFFIC_ANIMATIONS: TrafficAnimation[] = ['auto', 'on', 'off']
+
+export function animatesTraffic(choice: TrafficAnimation, auto: boolean): boolean {
+  return choice === 'auto' ? auto : choice === 'on'
+}
+
 export interface DisplayOptions {
   edgeLabels: EdgeLabelMode
   // Off removes the moving dots' elements (and with them their SMIL
   // animation clocks), not just their paint.
-  trafficAnimation: boolean
+  trafficAnimation: TrafficAnimation
   lowTrafficCutoff: LowTrafficCutoff
   // Band backgrounds and titles; visual only, layout is unchanged.
   namespaceBands: boolean
@@ -44,7 +53,7 @@ export interface DisplayOptions {
 // Matches how the graph looked before Display ▾ existed.
 export const DEFAULT_DISPLAY_OPTIONS: DisplayOptions = {
   edgeLabels: 'port',
-  trafficAnimation: true,
+  trafficAnimation: 'auto',
   lowTrafficCutoff: 0,
   namespaceBands: true,
   minimap: false,
@@ -53,6 +62,16 @@ export const DEFAULT_DISPLAY_OPTIONS: DisplayOptions = {
 }
 
 const STORAGE_KEY = 'kubelynx.display'
+
+// Before 'auto' this was a boolean, saved along with every other option. So a
+// stored `true` may only be the old default, and becomes 'auto', while
+// `false` was always chosen.
+function parseTrafficAnimation(value: unknown): TrafficAnimation {
+  if (value === false) return 'off'
+  return (TRAFFIC_ANIMATIONS as unknown[]).includes(value)
+    ? (value as TrafficAnimation)
+    : DEFAULT_DISPLAY_OPTIONS.trafficAnimation
+}
 
 // Read field by field, so one stale or hand-edited value falls back to its
 // own default without discarding the rest.
@@ -63,7 +82,7 @@ function parse(raw: string): DisplayOptions {
   const d = DEFAULT_DISPLAY_OPTIONS
   return {
     edgeLabels: (EDGE_LABEL_MODES as unknown[]).includes(v.edgeLabels) ? (v.edgeLabels as EdgeLabelMode) : d.edgeLabels,
-    trafficAnimation: typeof v.trafficAnimation === 'boolean' ? v.trafficAnimation : d.trafficAnimation,
+    trafficAnimation: parseTrafficAnimation(v.trafficAnimation),
     lowTrafficCutoff: (LOW_TRAFFIC_CUTOFFS as unknown[]).includes(v.lowTrafficCutoff)
       ? (v.lowTrafficCutoff as LowTrafficCutoff)
       : d.lowTrafficCutoff,
@@ -133,13 +152,15 @@ export function edgeLabelText(flow: Flow, mode: EdgeLabelMode): string | undefin
 
 // The per-edge options FloatingEdge reads; provided around <ReactFlow> in
 // App.tsx so a change re-renders edges without rebuilding edge objects.
-export type EdgeDisplayOptions = Pick<DisplayOptions, 'edgeLabels' | 'trafficAnimation' | 'highlightPlaintext'> & {
+export type EdgeDisplayOptions = Pick<DisplayOptions, 'edgeLabels' | 'highlightPlaintext'> & {
+  // Resolved from the user's choice and the graph's size (animatesTraffic).
+  trafficAnimation: boolean
   errorThresholds: ErrorThresholds
 }
 
 export const EdgeDisplayContext = createContext<EdgeDisplayOptions>({
   edgeLabels: DEFAULT_DISPLAY_OPTIONS.edgeLabels,
-  trafficAnimation: DEFAULT_DISPLAY_OPTIONS.trafficAnimation,
+  trafficAnimation: true,
   highlightPlaintext: DEFAULT_DISPLAY_OPTIONS.highlightPlaintext,
   errorThresholds: DEFAULT_ERROR_THRESHOLDS,
 })
