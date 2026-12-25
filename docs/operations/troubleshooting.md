@@ -12,7 +12,7 @@
 | No flows observed cluster-wide right now. | No flows for this source in the last minute | [Is it working?](../install.md#is-it-working) |
 | Couldn't load traffic history. / No traffic history for this source. | The charts' range query failed, or returned nothing | If the graph works, wait a few minutes for history to build up. Otherwise, as for the graph |
 | Refresh failing · showing data from 14:05 | It worked before, and the latest refresh failed | [Prometheus unreachable](#prometheus-unreachable) |
-| invalid source "x" (valid: beyla, istio) | A mistyped `?source=` or `?protocol=` in the URL | Correct the URL |
+| invalid source "x" (valid: beyla, istio) / invalid protocol "x" (valid: all, http, grpc, tcp) | A mistyped `?source=` or `?protocol=` in the URL | Correct the URL |
 
 ## Prometheus unreachable
 

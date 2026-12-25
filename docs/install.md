@@ -49,7 +49,7 @@ Three installs, then a port-forward. The Prometheus is small (6 hours of retenti
    kubectl port-forward -n kubelynx svc/kubelynx 8080:80
    ```
 
-Beyla runs a privileged pod with host networking on every node, so the namespace's Pod Security level must allow `privileged`.
+Beyla runs a privileged pod with host networking and the host PID namespace on every node, so the namespace's Pod Security level must allow `privileged`.
 
 An idle cluster has little traffic to draw. To add a small client and server, apply the lab's demo (remove it with `kubectl delete -f` and the same URL):
 
@@ -86,7 +86,7 @@ If `SELECTOR` is `map[matchLabels:map[release:prometheus]]`, add that label, wit
 kubectl label servicemonitor beyla -n $NS release=prometheus
 ```
 
-If `SELECTOR` is `map[]`, every ServiceMonitor is selected and there's nothing to add. If `NAMESPACES` isn't `map[]`, `$NS` must match it too.
+If `SELECTOR` is `map[]`, every ServiceMonitor is selected and there's nothing to add. If it's `<none>`, none are, so set a `serviceMonitorSelector` on your Prometheus first. If `NAMESPACES` isn't `map[]`, `$NS` must match it too.
 
 **No Prometheus Operator?** The last manifest then fails with `no matches for kind "ServiceMonitor"`, but its Service is created. Skip the label and add a scrape job to your Prometheus configuration, with your namespace in the name:
 
@@ -158,7 +158,7 @@ Next: [Is it working?](#is-it-working)
 
 ## A hosted or remote Prometheus API
 
-KubeLynx only needs the Prometheus query API, so Thanos, Mimir, OpenObserve and Grafana Cloud work too. Get Beyla or Istio metrics into it as you do your other metrics, point `prometheus.url` at the base URL (the part before `/api/v1/query`), and set up [authentication](#prometheus-authentication). A multi-tenant Mimir that needs an `X-Scope-OrgID` header isn't supported yet.
+KubeLynx only needs the Prometheus query API, so Thanos, Mimir, OpenObserve and Grafana Cloud should work too, though this path hasn't been run end to end. Get Beyla or Istio metrics into it as you do your other metrics, point `prometheus.url` at the base URL (everything before `/api/v1/query`, including any prefix such as Mimir's `/prometheus`), and set up [authentication](#prometheus-authentication). A multi-tenant Mimir that needs an `X-Scope-OrgID` header isn't supported yet.
 
 ## Install KubeLynx
 
@@ -187,7 +187,7 @@ Give it a few minutes after the install: Prometheus has to pick up the new targe
 | Istio, HTTP and gRPC | `count(istio_requests_total)` | No waypoint, or it isn't scraped ([PodMonitor](#prometheus-and-istio)) |
 | Istio, TCP | `count(istio_tcp_sent_bytes_total)` | ztunnel isn't scraped, or no namespace is enrolled in the mesh |
 
-With the Prometheus Operator, you can run it without a port-forward:
+With the Prometheus Operator, you can run it without a port-forward. Change `monitoring` to your Prometheus's namespace:
 
 ```sh
 kubectl get --raw '/api/v1/namespaces/monitoring/services/prometheus-operated:9090/proxy/api/v1/query?query=count(beyla_network_flow_bytes_total)'
@@ -206,7 +206,7 @@ If not, look up the message you see in [Troubleshooting](operations/troubleshoot
 
 ### Tested versions
 
-The commands above were run on a single-node kind cluster (arm64, Linux 6.8) with:
+[Start from nothing](#start-from-nothing), [Prometheus only](#prometheus-only) and [Prometheus and Istio](#prometheus-and-istio) were run end to end on a single-node kind cluster (arm64, Linux 6.8), and the `grafana/beyla` chart with the values above, using:
 
 | Component | Version |
 | --- | --- |
