@@ -19,7 +19,7 @@ type namespacesResponse struct {
 }
 
 // NamespacesHandler serves GET /api/namespaces, returning the sorted set of
-// namespaces currently observed in Beyla's flow metrics, plus the "all
+// namespaces observed in Beyla's or Istio's metrics, plus the "all
 // namespaces" sentinel value /api/topology accepts.
 func NamespacesHandler(prom promv1.API) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

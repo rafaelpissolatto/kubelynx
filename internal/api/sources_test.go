@@ -130,6 +130,41 @@ func TestSourcesHandler_NeitherPresent(t *testing.T) {
 	}
 }
 
+// Issue #145: the default is the only source with data, so an Istio-only
+// cluster doesn't open on an empty Beyla view.
+func TestSourcesHandler_Default(t *testing.T) {
+	const beyla, istio, ztunnel = "beyla_network_flow_bytes_total", "istio_requests_total", "istio_tcp_sent_bytes_total"
+	for _, tc := range []struct {
+		name    string
+		present []string
+		want    string
+	}{
+		{"Beyla only", []string{beyla}, topology.SourceBeyla},
+		{"Istio only", []string{istio}, topology.SourceIstio},
+		{"Istio only, without a waypoint", []string{ztunnel}, topology.SourceIstio},
+		{"both", []string{beyla, istio}, topology.SourceBeyla},
+		{"neither", nil, topology.SourceBeyla},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			api.SourcesHandler(fakeSourcesPromAPI(t, tc.present...))(rec, httptest.NewRequest(http.MethodGet, "/api/sources", nil))
+
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200; body: %s", rec.Code, rec.Body.String())
+			}
+			var resp struct {
+				Default string `json:"default"`
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+				t.Fatalf("decoding response: %v", err)
+			}
+			if resp.Default != tc.want {
+				t.Errorf("default = %q, want %q", resp.Default, tc.want)
+			}
+		})
+	}
+}
+
 func TestSourcesHandler_PrometheusError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)

@@ -88,3 +88,29 @@ func TestNamespacesHandler_PrometheusError(t *testing.T) {
 		t.Errorf("status = %d, want 502", rec.Code)
 	}
 }
+
+// Issue #145: one source missing is normal, but one source failing isn't, so
+// the list is an error rather than half of it.
+func TestNamespacesHandler_OneSourceFailing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasPrefix(r.URL.Path, "/api/v1/label/k8s_") {
+			w.Write([]byte(`{"status":"success","data":["demo"]}`))
+			return
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"status":"error","errorType":"internal","error":"boom"}`))
+	}))
+	t.Cleanup(srv.Close)
+	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
+	if err != nil {
+		t.Fatalf("creating prometheus client: %v", err)
+	}
+
+	rec := httptest.NewRecorder()
+	api.NamespacesHandler(promv1.NewAPI(client))(rec, httptest.NewRequest(http.MethodGet, "/api/namespaces", nil))
+
+	if rec.Code != http.StatusBadGateway {
+		t.Errorf("status = %d, want 502; body: %s", rec.Code, rec.Body.String())
+	}
+}

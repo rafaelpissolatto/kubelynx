@@ -77,4 +77,7 @@ Details and limits: [ADR 0002's amendment](../adr/0002-istio-telemetry-source.md
 
 ## Namespaces list
 
-`GET /api/namespaces` reads namespace label values from `beyla_network_flow_bytes_total` only. On an Istio-only cluster the picker therefore has nothing to list, but **All namespaces** still works.
+`GET /api/namespaces` merges the namespace label values of both sources, whichever one the UI shows. A source without data adds nothing. The queries run together, and one that fails or takes over 10 seconds fails the request.
+
+- **Beyla:** `k8s_src_namespace` and `k8s_dst_namespace`, over everything Prometheus retains.
+- **Istio:** `source_workload_namespace` and `destination_workload_namespace`, plus `destination_service_namespace` for [rejected requests](#rejected-requests-counted-through-the-service), over the last 15 minutes, so an idle minute doesn't empty the picker. `unknown` is left out.

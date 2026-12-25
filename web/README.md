@@ -19,6 +19,7 @@ To run it against a real cluster, see [docs/contributing/development.md](../docs
 | --- | --- |
 | `small` (default) | 6 Workloads, 8 Beyla flows across 3 namespaces |
 | `istio-problems` | Beyla and Istio data. Flows with errors (warning and critical), plaintext, mixed and unknown mTLS, and a Workload with no owner |
+| `istio-only` | A cluster with Istio and no Beyla: 5 Workloads, 4 flows across 3 namespaces. The UI opens on Istio, on an empty `default` namespace |
 | `big` | 326 Workloads and 1400+ flows across 9 namespaces, for layout and performance work. At this size the page draws only what is in view, and traffic animation is off unless you turn it on in the Display menu |
 | `empty` | No flows and no namespaces: the empty state |
 | `unreachable` | Prometheus is down: every endpoint that queries it returns 502 |

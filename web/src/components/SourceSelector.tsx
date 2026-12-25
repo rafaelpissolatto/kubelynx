@@ -16,17 +16,21 @@ function label(source: SourceFilter): string {
 }
 
 // Mirrors ProtocolFilter's structure/styling (GUD-001): a chip group where
-// clicking a chip calls back with the chosen value. Renders nothing once
-// there's only a single source to pick from — a one-option toggle that can
-// never change anything isn't a useful control, and this is also the shape
-// /api/sources returns before it's heard back at all (see App.tsx's initial
-// state), so this avoids a flash of a single disabled-looking chip.
+// clicking a chip calls back with the chosen value. Renders nothing when
+// there's nothing to switch to: no source has data (also the state before
+// /api/sources answers), or the only one that does is already active.
+//
+// The active source can be one without data, from a link or an old bookmark
+// (issue #145). It's then shown as such, beside the way out. Only a source
+// this UI knows: anything can be in a URL.
 export function SourceSelector({ sources, selected, onChange }: SourceSelectorProps) {
-  if (sources.length <= 1) return null
+  const active = sources.includes(selected)
+  if (sources.length === 0 || (sources.length === 1 && active)) return null
+  const options = !active && Object.hasOwn(LABELS, selected) ? [selected, ...sources] : sources
 
   return (
     <div className="source-selector" role="group" aria-label="Metrics source">
-      {sources.map((source) => (
+      {options.map((source) => (
         <button
           key={source}
           type="button"
@@ -35,6 +39,7 @@ export function SourceSelector({ sources, selected, onChange }: SourceSelectorPr
           onClick={() => onChange(source)}
         >
           {label(source)}
+          {!sources.includes(source) && ' (no data)'}
         </button>
       ))}
     </div>

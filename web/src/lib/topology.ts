@@ -116,8 +116,9 @@ export type SourceFilter = string
 
 // SourcesResponse mirrors the JSON shape served by /api/sources
 // (internal/api.sourcesResponse in the Go backend, added by issue #60).
-// `default` is the source /api/topology falls back to when the frontend
-// hasn't picked one yet (e.g. no `?source=` override in the URL).
+// `default` is the source to open on when the page URL names none: the only
+// one with data, or Beyla. /api/topology itself always falls back to Beyla,
+// so the frontend sends its source explicitly.
 export interface SourcesResponse {
   sources: SourceFilter[]
   default: SourceFilter
@@ -128,7 +129,12 @@ export async function fetchSources(): Promise<SourcesResponse> {
   if (!res.ok) {
     throw new Error(`GET /api/sources failed: ${res.status} ${res.statusText}`)
   }
-  return res.json()
+  const body: Partial<SourcesResponse> | null = await res.json()
+  // Something other than KubeLynx can answer 200 too, such as a proxy.
+  if (!body || !Array.isArray(body.sources) || typeof body.default !== 'string' || body.default === '') {
+    throw new Error('GET /api/sources failed: the response has no sources or default')
+  }
+  return { sources: body.sources, default: body.default }
 }
 
 // NamespacesResponse mirrors the JSON shape served by /api/namespaces

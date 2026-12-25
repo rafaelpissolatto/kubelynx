@@ -25,6 +25,10 @@ export interface ViewSelection {
 
 export const DEFAULT_NAMESPACE = 'default'
 export const DEFAULT_PROTOCOL = 'all'
+// The only source a URL ever leaves out. Another default (Istio, on a cluster
+// with only Istio) is written, or the link would switch to Beyla once the
+// cluster has both (issue #145).
+const IMPLICIT_SOURCE = 'beyla'
 const DEFAULT_TAB: ViewTab = 'graph'
 
 const VIEW_PARAMS = ['namespace', 'protocol', 'source', 'tab', 'workload', 'flow', 'focus', 'problems', 'issues']
@@ -108,7 +112,7 @@ export function serialiseViewUrl(view: ViewState, search: string, defaultSource:
   const own: [string, string | null][] = [
     ['namespace', view.namespaces.join(',') === DEFAULT_NAMESPACE ? null : view.namespaces.join(',')],
     ['protocol', view.protocol === DEFAULT_PROTOCOL ? null : view.protocol],
-    ['source', view.source === defaultSource ? null : view.source],
+    ['source', view.source === IMPLICIT_SOURCE && defaultSource === IMPLICIT_SOURCE ? null : view.source],
     ['tab', view.tab === DEFAULT_TAB ? null : view.tab],
     ['workload', view.workload],
     ['flow', view.flow && flowToParam(view.flow)],

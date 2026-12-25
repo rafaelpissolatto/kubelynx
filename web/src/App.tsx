@@ -158,6 +158,8 @@ const SEARCH_JUMP_DURATION_MS = 300
 const CANVAS_KEY_DURATION_MS = 120
 const PROBLEMS_NOTICE_MS = 3000
 const LINK_NOTICE_MS = 6000
+// How long the first graph load waits for /api/sources.
+const SOURCES_WAIT_MS = 5000
 
 const PROBLEM_FILTER_TITLES: Record<ProblemKind, string> = {
   erroring: 'Flows with errors',
@@ -307,9 +309,9 @@ function App() {
   const [namespaces, setNamespaces] = useState<string[]>([])
   // Distinguishes "haven't heard back from /api/namespaces yet" from "heard
   // back, and it's empty" — the latter, combined with a zero-node topology
-  // result, is the signal that no beyla_network_flow_bytes_total series has
-  // ever been observed (see the empty-state rendering below), not merely
-  // that the current namespace/protocol selection has no traffic right now.
+  // result, is the signal that neither source has traffic data (see the
+  // empty-state rendering below), not merely that the current
+  // namespace/protocol selection has no traffic right now.
   const [namespacesLoaded, setNamespacesLoaded] = useState(false)
   // The "all namespaces" sentinel value /api/topology?namespace= accepts,
   // sourced from /api/namespaces rather than hardcoded.
@@ -342,6 +344,12 @@ function App() {
   // /api/namespaces or /api/sources is its error too, retried from there.
   const [namespacesError, setNamespacesError] = useState<string | null>(null)
   const [sourcesError, setSourcesError] = useState<string | null>(null)
+  // Whether to load the graph yet: before /api/sources answers, the backend
+  // would assume Beyla, and an Istio-only cluster would flash an empty view
+  // (issue #145). Once it failed or took too long, that assumption is the best
+  // there is, for good: a retry must not stop the graph again.
+  const [sourcesOverdue, setSourcesOverdue] = useState(false)
+  const sourceSettled = source !== '' || sourcesOverdue
   const [metadataRetryToken, setMetadataRetryToken] = useState(0)
   // Identifies the flow selected in either the table or the graph — see
   // flowId — so the two stay in sync no matter which one triggered it.
@@ -578,6 +586,8 @@ function App() {
 
   useEffect(() => {
     let cancelled = false
+    // Only stops the wait, not the request: a late answer still applies.
+    const wait = setTimeout(() => setSourcesOverdue(true), SOURCES_WAIT_MS)
 
     fetchSources()
       .then((res) => {
@@ -591,11 +601,15 @@ function App() {
       })
       .catch((err: unknown) => {
         console.error('failed to load sources', err)
-        if (!cancelled) setSourcesError(err instanceof Error ? err.message : 'Failed to load sources')
+        if (cancelled) return
+        setSourcesError(err instanceof Error ? err.message : 'Failed to load sources')
+        setSourcesOverdue(true)
       })
+      .finally(() => clearTimeout(wait))
 
     return () => {
       cancelled = true
+      clearTimeout(wait)
     }
   }, [metadataRetryToken])
 
@@ -621,6 +635,7 @@ function App() {
   // (or namespace/protocol/band-arrangement-change-triggered) load.
   const refreshInBackground = useCallback(
     (cancelledRef: { current: boolean }): Promise<void> => {
+      if (!sourceSettled) return Promise.resolve()
       const load = graphLoads.current
       const outdated = () => cancelledRef.current || graphLoads.current !== load
       return loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsedRef)
@@ -648,11 +663,11 @@ function App() {
           if (!outdated()) dispatchGraphHealth('failed')
         })
     },
-    [namespaceParam, protocol, source, bandArrangement, graphScopeKey, canvasSize],
+    [namespaceParam, protocol, source, sourceSettled, bandArrangement, graphScopeKey, canvasSize],
   )
 
   useEffect(() => {
-    if (activeTab !== 'graph') return
+    if (activeTab !== 'graph' || !sourceSettled) return
     // The Graph tab stays mounted (hidden) while Overview shows, so its
     // state, selection and layout survive the switch. The same scope only
     // needs a quiet refresh on return; a scope changed while Overview was
@@ -697,10 +712,10 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [activeTab, graphScopeKey, namespaceParam, protocol, source, bandArrangement, canvasSize, refreshInBackground])
+  }, [activeTab, graphScopeKey, namespaceParam, protocol, source, sourceSettled, bandArrangement, canvasSize, refreshInBackground])
 
-  // Checked only against the graph the URL asked for. Before the source is
-  // known that isn't final yet: the default filling in reloads the graph.
+  // Checked only against the graph the URL asked for. Without a source that
+  // isn't final yet: a late /api/sources answer reloads the graph.
   // Adjusted during render, so Back never paints the previous selection.
   const graphSettled = state.status === 'ready' && state.scope === graphScopeKey
   if (pendingSelection && state.status === 'ready' && graphSettled && (source || sourcesError)) {
@@ -1559,10 +1574,13 @@ function App() {
               )}
               {state.status === 'ready' && state.nodes.length === 0 && noTrafficEverObserved && (
                 <div className="app__status app__status--warning">
-                  <strong>No traffic data found.</strong> Prometheus has no{' '}
-                  <code>beyla_network_flow_bytes_total</code> series at all — check that Beyla's
-                  network metrics feature is enabled and exporting the k8s_src/dst_namespace and
-                  k8s_src/dst_owner_name attributes KubeLynx relies on.
+                  <strong>No traffic data found.</strong>{' '}
+                  <span>
+                    No namespace appears in Prometheus's Beyla (<code>beyla_network_flow_bytes_total</code>) or
+                    Istio (<code>istio_requests_total</code>, <code>istio_tcp_sent_bytes_total</code>) metrics.
+                    Check that Prometheus scrapes one of them. Beyla also needs its network metrics enabled, with
+                    the k8s_src/dst_namespace and k8s_src/dst_owner_name attributes.
+                  </span>
                 </div>
               )}
               {state.status === 'ready' && state.nodes.length === 0 && !noTrafficEverObserved && (

@@ -51,7 +51,7 @@ A `range` outside 5m–1h, or one that isn't a duration, returns `400`; it isn't
 
 ## `GET /api/sources`
 
-The sources that currently have data in Prometheus, plus the default.
+The sources that currently have data in Prometheus, plus the `default` the UI opens on: the only source with data, or `beyla` when both or neither have some. It doesn't change the endpoints above: there, an omitted `source` is always `beyla`.
 
 ```json
 {"sources": ["beyla", "istio"], "default": "beyla"}
@@ -59,7 +59,7 @@ The sources that currently have data in Prometheus, plus the default.
 
 ## `GET /api/namespaces`
 
-The namespaces seen in Beyla's flow metrics, plus the "all" sentinel. The UI echoes that sentinel back instead of hardcoding it.
+The namespaces seen in Beyla's or Istio's metrics, plus the "all" sentinel. The UI echoes that sentinel back instead of hardcoding it.
 
 ```json
 {"namespaces": ["demo-backend", "demo-frontend", "mesh-backend"], "all": "all"}
