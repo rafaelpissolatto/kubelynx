@@ -47,14 +47,24 @@ type querySource interface {
 	// (src, dst, protocol, port as BuildTopology computed them).
 	// cardinality scopes a MultiplePorts edge to the ports folded into it,
 	// for a source with per-port detail (Beyla); a source without ports
-	// (Istio) may ignore it.
-	edgeQuery(src, dst Workload, protocol, port string, cardinality PortCardinality) string
+	// (Istio) may ignore it. services lists the Services whose rejected
+	// requests the edge counts (mappedSample.dstService), so the query can
+	// cover those series too; nil for most edges, and always for Beyla.
+	edgeQuery(src, dst Workload, protocol, port string, cardinality PortCardinality, services []serviceRef) string
 
 	// enrichNodes fills in Workload details the source's own metrics lack,
 	// after every sample is mapped and before nodes are returned. It is
 	// best-effort: it must not fail the topology. Beyla: no-op. Istio:
 	// owner kinds from kube-state-metrics (fillOwnerKinds, issue #132).
 	enrichNodes(ctx context.Context, api promv1.API, nodes map[string]Workload)
+
+	// resolveServices finds the Workloads behind Services that samples
+	// named instead of a destination Workload (mappedSample.dstService),
+	// before those samples are counted. Best-effort like enrichNodes: a
+	// Service it can't resolve is left out, and its samples are dropped.
+	// Beyla: no-op (never sets dstService). Istio: kube-state-metrics
+	// endpoints (resolveServiceWorkloads, issue #130).
+	resolveServices(ctx context.Context, api promv1.API, services []serviceRef) map[serviceRef][]Workload
 }
 
 // mappedSample is one result-vector sample as a querySource reads it.
@@ -66,6 +76,10 @@ type mappedSample struct {
 	// (Beyla, and TCP for outcome), which leaves the Flow fields unset.
 	security string
 	outcome  string
+	// dstService is set, and dst left empty, when the sample names only
+	// the destination Service: BuildTopology counts it on the Workloads
+	// behind that Service (see querySource.resolveServices).
+	dstService *serviceRef
 }
 
 // sourceFor resolves source to its querySource implementation. "" and

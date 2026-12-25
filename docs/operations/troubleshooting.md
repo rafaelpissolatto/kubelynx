@@ -23,7 +23,9 @@ The kind comes from kube-state-metrics ([how](../architecture/telemetry-sources.
 That's expected. ztunnel reports each hop (`frontend → waypoint`, `waypoint → backend`) separately. The HTTP/gRPC edge from the waypoint's metrics goes directly from `frontend` to `backend`.
 
 **Requests denied by an AuthorizationPolicy don't show as errors.**
-The waypoint rejects them before picking a backend, so Istio records the destination as `unknown`, and KubeLynx drops those samples. The edge just goes quiet (#130). Also, 4xx responses never count as errors.
+The waypoint rejects them before picking a backend, so Istio records the destination Workload as `unknown`. KubeLynx counts them on the Workloads behind the destination Service, so the edge stays and shows the `403`s under its outcomes. 4xx responses never count as errors, though (#136 asks whether policy denies should).
+
+If the edge still goes quiet, KubeLynx couldn't find the Service's Workloads. Check that kube-state-metrics is scraped with `honor_labels: true` and exports `kube_endpointslice_endpoints` (the `endpointslices` collector) and `kube_pod_info`, and that the Service has endpoints.
 
 **The backend logs a flow-series budget warning.**
 `beyla_network_flow_bytes_total` has more series than `--flow-series-budget`, usually because the [Beyla cardinality profile](beyla-cardinality.md) isn't applied.

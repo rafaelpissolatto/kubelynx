@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,14 +81,11 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 	// policy (security != ""), so a Beyla edge never has one.
 	edgePolicyRates := map[edgeKey]map[string]float64{}
 	edgeOutcomes := map[edgeKey]map[string]float64{}
+	// edgeServices lists the Services whose rejected requests an edge
+	// counts (issue #130), so its drill-down query covers them too.
+	edgeServices := map[edgeKey][]serviceRef{}
 
-	for _, sample := range vector {
-		m, ok := qs.mapSample(sample.Metric)
-		if !ok {
-			// Without both endpoints' identity there's no edge to draw.
-			continue
-		}
-
+	add := func(m mappedSample, value float64) {
 		mergeWorkload(nodes, m.src)
 		mergeWorkload(nodes, m.dst)
 
@@ -100,11 +98,56 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 		if _, seen := edgeValues[key]; !seen {
 			edgeOrder = append(edgeOrder, key)
 		}
-		value := float64(sample.Value)
 		edgeValues[key] += value
 		edgeMetric[key] = m.metricKind
 		addRate(edgePolicyRates, key, m.security, value)
 		addRate(edgeOutcomes, key, m.outcome, value)
+		if m.dstService != nil && !slices.Contains(edgeServices[key], *m.dstService) {
+			edgeServices[key] = append(edgeServices[key], *m.dstService)
+		}
+	}
+
+	// Samples naming only the destination Service wait until every
+	// Service they name is resolved to Workloads (issue #130).
+	type pendingSample struct {
+		m     mappedSample
+		value float64
+	}
+	var pending []pendingSample
+	for _, sample := range vector {
+		m, ok := qs.mapSample(sample.Metric)
+		if !ok {
+			// Without both endpoints' identity there's no edge to draw.
+			continue
+		}
+		if m.dstService != nil {
+			pending = append(pending, pendingSample{m, float64(sample.Value)})
+			continue
+		}
+		add(m, float64(sample.Value))
+	}
+
+	if len(pending) > 0 {
+		var services []serviceRef
+		seen := map[serviceRef]struct{}{}
+		for _, p := range pending {
+			if _, ok := seen[*p.m.dstService]; !ok {
+				seen[*p.m.dstService] = struct{}{}
+				services = append(services, *p.m.dstService)
+			}
+		}
+		backends := qs.resolveServices(ctx, api, services)
+		for _, p := range pending {
+			workloads := backends[*p.m.dstService]
+			// Split evenly: which backend a rejected request was meant
+			// for isn't observed (ADR 0002 amendment, issue #130).
+			share := p.value / float64(len(workloads))
+			for _, w := range workloads {
+				m := p.m
+				m.dst = w
+				add(m, share)
+			}
+		}
 	}
 
 	qs.enrichNodes(ctx, api, nodes)
@@ -125,7 +168,7 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 			Port:      key.port,
 			Rate:      edgeValues[key],
 			Metric:    edgeMetric[key],
-			Query:     qs.edgeQuery(nodes[key.source], nodes[key.target], key.protocol, key.port, cardinality),
+			Query:     qs.edgeQuery(nodes[key.source], nodes[key.target], key.protocol, key.port, cardinality, edgeServices[key]),
 			Security:  security,
 			MTLSRatio: mtlsRatio,
 			ErrorRate: errorRate(edgeOutcomes[key]),
@@ -209,6 +252,12 @@ func (beylaSource) buildQuery(namespaces []string, protocol string, classes Prot
 // enrichNodes is a no-op: Beyla reports k8s_*_owner_type itself.
 func (beylaSource) enrichNodes(context.Context, promv1.API, map[string]Workload) {}
 
+// resolveServices is a no-op: Beyla resolves Service traffic to workloads
+// itself and never sets mappedSample.dstService.
+func (beylaSource) resolveServices(context.Context, promv1.API, []serviceRef) map[serviceRef][]Workload {
+	return nil
+}
+
 // mapSample leaves security and outcome "": Beyla reports neither.
 func (beylaSource) mapSample(metric model.Metric) (mappedSample, bool) {
 	srcName := string(metric["k8s_src_owner_name"])
@@ -241,7 +290,7 @@ func (beylaSource) mapSample(metric model.Metric) (mappedSample, bool) {
 	}, true
 }
 
-func (beylaSource) edgeQuery(src, dst Workload, protocol, port string, cardinality PortCardinality) string {
+func (beylaSource) edgeQuery(src, dst Workload, protocol, port string, cardinality PortCardinality, _ []serviceRef) string {
 	return edgeQuery(src, dst, protocol, port, cardinality)
 }
 

@@ -40,6 +40,7 @@ Each source implements the `querySource` interface in `internal/topology/source.
 | `Flow.security` | `connection_security_policy` |
 | `Flow.outcomes` / `errorRate` | `response_code`, `grpc_response_status` |
 | Workload kind | none on these metrics, so it's looked up from kube-state-metrics ([below](#workload-kind-from-kube-state-metrics)) |
+| Destination of a rejected request | `destination_service_name`, `destination_service_namespace`, resolved to Workloads via kube-state-metrics ([below](#rejected-requests-counted-through-the-service)) |
 
 ### Verified on an ambient-mode mesh
 
@@ -48,7 +49,7 @@ These facts were checked against a real Istio ambient mesh (ztunnel + one waypoi
 - **Only waypoints report `istio_requests_total`** (`reporter="waypoint"`, job `istio/istio-waypoint`). Namespaces without a waypoint only produce ztunnel's L4 series (`istio_tcp_*`, job `istio/ztunnel`), so their edges are TCP-only, with no outcomes.
 - **Traffic is recorded per hop.** With a waypoint, ztunnel reports `frontend → waypoint` and `waypoint → backend` as separate TCP hops. There is no direct `frontend → backend` TCP connection, so expect a waypoint node in the TCP view.
 - **No destination port label** exists on any of these metrics, so Istio edges have no port.
-- **`"unknown"` is Istio's placeholder** for an endpoint it couldn't resolve: traffic leaving the mesh, or a request the waypoint rejects before picking a backend (an AuthorizationPolicy deny, for example). Such samples are dropped (#130 tracks counting them).
+- **`"unknown"` is Istio's placeholder** for an endpoint it couldn't resolve: traffic leaving the mesh, or a request the waypoint rejects before picking a backend (an AuthorizationPolicy deny, for example). A request the waypoint rejected still names its Service, so it is counted on the Workloads behind that Service ([below](#rejected-requests-counted-through-the-service)). Other `unknown` samples are dropped.
 - **`connection_security_policy`** is `mutual_tls` on in-mesh hops and `unknown` on hops into or out of the mesh. `none` was never observed in ambient mode, but it's handled (sidecar mode, PERMISSIVE).
 - **`istio_tcp_sent_bytes_total` and `istio_tcp_received_bytes_total` carry identical labels** per connection, so `+` matches them one to one.
 - **Latency** for the Overview charts comes from `istio_request_duration_milliseconds` (p95, buckets in ms).
@@ -63,6 +64,16 @@ or max by (namespace, owner_name, owner_kind) (kube_pod_owner{namespace=~"<node 
 ```
 
 kube-state-metrics must be scraped with `honor_labels: true` (kube-prometheus-stack does this). The limits are listed in [ADR 0002's amendment](../adr/0002-istio-telemetry-source.md#amendment-workload-kind-from-kube-state-metrics-issue-132).
+
+### Rejected requests counted through the Service
+
+A request the waypoint rejects before picking a backend (an `AuthorizationPolicy` deny, for example) has `destination_workload="unknown"`, but `destination_service_name` and `destination_service_namespace` are still set. `resolveServices` finds the Workloads behind each such Service from kube-state-metrics: the Service's Pod endpoints (`kube_endpointslice_endpoints`, slices matched by their generated name `<service>-xxxxx`) → those pods by name, in the same namespace (`kube_pod_info`) → their top-level owner (`kube_replicaset_owner` for a Deployment). The requests are then counted on the normal `source → Workload` edge, so a denied flow shows its `4xx` outcomes instead of going quiet.
+
+- If several Workloads back the Service, the rate is split evenly between them.
+- Without kube-state-metrics, or when the Service has no endpoints, these requests are dropped as before.
+- It applies to `istio_requests_total` only, not TCP, and only to names that can be Kubernetes Services. Egress hosts such as `api.example.com` are not looked up.
+
+Details and limits: [ADR 0002's amendment](../adr/0002-istio-telemetry-source.md#amendment-service-fallback-for-unresolved-destinations-issue-130).
 
 ## Namespaces list
 

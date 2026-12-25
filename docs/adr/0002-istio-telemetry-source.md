@@ -89,3 +89,35 @@ Istio's `*_workload` is the top-level owner's name, so a node matches on `(names
 - **`honor_labels` is required:** kube-state-metrics must be scraped with `honor_labels: true` (kube-prometheus-stack does this). Otherwise `namespace` holds kube-state-metrics' own namespace, the real one moves to `exported_namespace`, and nothing matches. That case logs at debug level only.
 - **Ambiguous names:** if two owner kinds share a name in one namespace, the kind is left empty rather than guessed. This also happens for up to 5 minutes after a workload changes kind under the same name (for example Deployment → StatefulSet), while the old series is still within Prometheus' staleness window.
 - **Not resolved:** bare Pods, ReplicaSets without a Deployment, Argo Rollouts, and CronJob-created Jobs (Istio names those after the CronJob).
+
+## Amendment: Service fallback for unresolved destinations (issue #130)
+
+When a waypoint rejects a request before picking a backend pod (an `AuthorizationPolicy` deny, for example), `istio_requests_total` reports `destination_workload="unknown"` but still names the Service (`destination_service_name`, `destination_service_namespace`). These samples used to be dropped, so a denied flow looked idle. Now the Istio source counts them on the Workloads behind that Service. Nodes stay Workloads: the Service is only used to find one.
+
+The `querySource` seam gets a fifth method, `resolveServices(ctx, api, services)`. `mapSample` marks such a sample with its Service instead of a destination Workload, and `BuildTopology` resolves every marked Service in one call before counting those samples. Beyla's is a no-op. Istio's (`resolveServiceWorkloads` in `internal/topology/servicefallback.go`) reads kube-state-metrics in one query:
+
+```promql
+max by (namespace, endpointslice, targetref_name) (<slices>)
+or max by (namespace, pod, created_by_kind, created_by_name) (
+  kube_pod_info{namespace=~"<Service namespaces>",created_by_kind=~"ReplicaSet|StatefulSet|DaemonSet"}
+  * on (namespace, pod) group_left ()
+  max by (namespace, pod) (label_replace(<slices>, "pod", "$1", "targetref_name", "(.+)")))
+or max by (namespace, replicaset, owner_name) (kube_replicaset_owner{namespace=~"<Service namespaces>",owner_kind="Deployment"})
+
+# <slices> = kube_endpointslice_endpoints{namespace=~"<Service namespaces>",endpointslice=~"(<Service names>)-[a-z0-9]{5}",targetref_kind="Pod"}
+```
+
+The three series sets are joined in Go. kube-state-metrics exports no link from an EndpointSlice to its Service (the `kubernetes.io/service-name` label needs a labels allowlist), so a slice is matched by the name the EndpointSlice controller generates for it: `<service>-` plus 5 random characters. A Service's Pod endpoints are then matched to pods by name (`targetref_name`), **in the Service's namespace**. Pods are matched by name, not IP, because a finished pod keeps its `pod_ip` in `kube_pod_info` and the CNI can hand that IP to a live pod. `kube_pod_info` is joined to the slices in PromQL, so only the Services' own pods are read. Each pod is mapped to its top-level owner, named the way Istio names `destination_workload`, so rejected and served requests land on the same edge. A ReplicaSet's owner is its Deployment; a StatefulSet or DaemonSet owns the pod directly.
+
+- **Which samples:** only `istio_requests_total` with an unresolved `destination_workload`, a resolved source Workload, and a `destination_service_name` that can be a Kubernetes Service (a DNS-1035 label: at most 63 characters, no dots). Egress to a ServiceEntry host such as `api.example.com` also reports `destination_workload="unknown"`, but no EndpointSlice is named after a hostname, so it is never looked up. A sample with neither a destination Workload nor a Service is still dropped, and so is one with a Workload name but an `unknown` namespace. TCP is unchanged, because a ztunnel L4 deny never opens a connection, so there's nothing to count.
+- **Namespace filter:** with a filter, the request query gains a third `or` branch matching `destination_workload=~"|unknown"` and `destination_service_namespace` against the filter. Otherwise requests rejected *into* a filtered namespace would never be fetched, since their destination namespace is `unknown`.
+- **Even split:** if several Workloads back the Service (a canary, or blue/green), each gets an equal share of the sample's rate, outcomes and security. Which backend a rejected request was meant for isn't observed, so the split is an assumption, not a measurement. Endpoint readiness is ignored: a denied request never reached a pod.
+- **Drill-down:** an edge that counts rejected requests gets one more `or` term per Service in its PromQL, matching `destination_workload=~"|unknown"` and the Service. For a split Service, that term returns the Service's whole rejected rate, not the edge's share.
+- **Cost:** one extra instant query, sent only when the result contains such samples, so on every poll while a deny is active. Slices and pods are read only for the named Services. The ReplicaSet part is scoped by namespace only, so it returns every ReplicaSet in those namespaces, including the old ones a Deployment keeps (10 by default). It is not cached (see `docs/tech-debt.md`).
+- **Timeout:** 3s, its own, like the Workload-kind lookup. The two lookups run one after the other, so in the worst case `/api/topology` waits up to 6s longer than the flow query alone.
+- **Failures:** with no kube-state-metrics series, a failed or timed-out query (a warning), a non-vector result, or a Service with no endpoints (for example scaled to 0), those samples are dropped as before and the graph is still served. No match at all logs at debug level.
+- **`honor_labels` is required,** as for the Workload-kind lookup.
+- **Not resolved:** endpoints that aren't Pods, bare Pods, ReplicaSets without a Deployment, and Jobs. Istio names a CronJob's pods after the CronJob, not the Job, so a Job can't be named the way Istio would; Jobs behind a Service are rare. A pod that shows two owners (recreated under the same name within Prometheus' staleness window) is skipped rather than guessed.
+- **Errors:** a policy-deny `403` stays a `4xx` outcome, which isn't an error (#136 decides whether it should be).
+- **EndpointSlices, not Endpoints:** checked on the lab, where kube-prometheus-stack runs kube-state-metrics v2.21 with the `endpointslices` collector and without `endpoints`, so `kube_endpoint_address` doesn't exist there. The Endpoints API is also deprecated.
+- **Slice names:** a Service whose name is too long for the generated prefix (over about 57 characters), and slices not made by the EndpointSlice controller, aren't matched.
