@@ -1,7 +1,7 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it, vi } from 'vitest'
-import type { Flow } from '../lib/topology'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flowId, type Flow } from '../lib/topology'
 import { collapseGraph } from '../lib/namespaceCollapse'
 import { FlowsTable } from './FlowsTable'
 import { FlowDetailPanel } from './FlowDetailPanel'
@@ -163,5 +163,103 @@ describe('FlowDetailPanel merged edge errors', () => {
     const rows = within(screen.getByRole('list', { name: 'Responses by outcome' })).getAllByRole('listitem')
     expect(rows.map((row) => row.textContent)).toEqual(['2xx63 req/s', '5xx0.2 req/s', 'gRPC error1.0 req/s'])
     expect(screen.getByText(/Select one of its flows above/)).toBeInTheDocument()
+  })
+})
+
+// jsdom has no layout: this gives the panel a 280px view of 28px rows.
+describe('FlowsTable with many flows', () => {
+  const ROW = 28
+  const VIEW = 280
+  let view = VIEW
+  const many = Array.from({ length: 1000 }, (_, i) => flow(`svc-${String(i).padStart(4, '0')}`, 1000 - i))
+  const idOf = (i: number) => flowId(many[i])
+  const rows = () => screen.getAllByRole('row').slice(1)
+  const shown = () => rows().map((row) => Number(row.getAttribute('aria-rowindex')) - 2)
+
+  function renderPanel(selectedId: string | null = null) {
+    const onSelect = vi.fn()
+    const table = (selected: string | null) => (
+      <div data-testid="panel" style={{ overflowY: 'auto' }}>
+        <FlowsTable flows={many} selectedId={selected} onSelect={onSelect} />
+      </div>
+    )
+    const panelOf = () => screen.getByTestId('panel')
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => view)
+    vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockImplementation(function (this: HTMLElement) {
+      return this.dataset.testid === 'panel' ? many.length * ROW : VIEW
+    })
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const row = Number(this.getAttribute('aria-rowindex') ?? 2) - 2
+      const top = ['TBODY', 'TR'].includes(this.tagName) ? row * ROW - panelOf().scrollTop : 0
+      return { top, bottom: top + (this.tagName === 'TR' ? ROW : 0) } as DOMRect
+    })
+    const { rerender } = render(table(selectedId))
+    return { onSelect, panel: panelOf(), select: (id: string) => rerender(table(id)) }
+  }
+
+  function scrollTo(panel: HTMLElement, row: number) {
+    panel.scrollTop = row * ROW
+    fireEvent.scroll(panel)
+  }
+
+  afterEach(() => {
+    view = VIEW
+    vi.restoreAllMocks()
+  })
+
+  it('mounts only the rows near the view, and follows a scroll', () => {
+    const { panel } = renderPanel()
+    expect(rows().length).toBeLessThan(60)
+    expect(shown()[0]).toBe(0)
+
+    scrollTo(panel, 500)
+    expect(rows().length).toBeLessThan(60)
+    expect(shown()).toEqual(expect.arrayContaining([500, 505, 510]))
+    expect(screen.getByText('mesh-backend/backend → mesh-backend/svc-0505')).toBeInTheDocument()
+  })
+
+  // Not fireEvent, which waits for React: the browser paints right after the
+  // event, so the rows have to be there by the time it returns.
+  it('has the new rows before the frame of a fast scroll is painted', () => {
+    const { panel } = renderPanel()
+    panel.scrollTop = 500 * ROW
+    panel.dispatchEvent(new Event('scroll'))
+    expect(shown()).toEqual(expect.arrayContaining([500, 505, 510]))
+  })
+
+  it('mounts more rows when the window grows', () => {
+    const { panel } = renderPanel()
+    scrollTo(panel, 500)
+    expect(shown()).not.toContain(560)
+
+    view = 60 * ROW
+    fireEvent.resize(window)
+    expect(shown()).toEqual(expect.arrayContaining([500, 530, 560]))
+  })
+
+  it('tells assistive tech the full size and each row’s place in it', () => {
+    const { panel } = renderPanel()
+    scrollTo(panel, 990)
+    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '1001')
+    expect(rows().at(-1)).toHaveAttribute('aria-rowindex', '1001')
+    expect(rows().at(-1)).toHaveTextContent('svc-0999')
+  })
+
+  it('filters across every flow, not just the mounted ones', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderPanel()
+    await user.type(screen.getByRole('textbox', { name: 'Filter flows' }), 'svc-0987')
+    expect(rows()).toHaveLength(1)
+    expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '2')
+  })
+
+  it('scrolls to a flow selected elsewhere, and leaves a visible one where it is', () => {
+    const { panel, select } = renderPanel()
+    select(idOf(3))
+    expect(panel.scrollTop).toBe(0)
+
+    select(idOf(700))
+    expect(shown()).toContain(700)
+    expect(screen.getByRole('row', { selected: true })).toHaveTextContent('svc-0700')
   })
 })
