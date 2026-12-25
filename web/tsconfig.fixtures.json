@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["fixtures"]
+  "include": ["fixtures", "perf"]
 }
