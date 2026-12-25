@@ -1,12 +1,11 @@
-import ELK, { type ElkNode } from 'elkjs/lib/elk.bundled.js'
+import type { ElkNode } from 'elkjs/lib/elk-api.js'
 import type { Edge, Node } from '@xyflow/react'
 import { flowId, type Flow, type Graph, type Workload } from './topology'
 import type { BandArrangement } from './bandArrangement'
 import { bandShapeKey, placeBands, resolveBandShape, type BandShape, type Size } from './bandPacking'
 import type { NodePositionMap } from './nodePositions'
 import { chooseRoute, type EdgeRoute, type Rect } from './edgeRoute'
-
-const elk = new ELK()
+import { elkLayout } from './elkWorker'
 
 export const NODE_WIDTH = 220
 export const NODE_HEIGHT = 72
@@ -442,7 +441,7 @@ export async function planLayout(
   const namespaces = Array.from(new Set(graph.nodes.map((n) => n.namespace))).sort()
 
   if (namespaces.length <= 1) {
-    const layout = await elk.layout(elkSubgraph('root', graph.nodes, graph.edges, sizes))
+    const layout = await elkLayout(elkSubgraph('root', graph.nodes, graph.edges, sizes))
     return { kind: 'flat', graph, ports, sizes, layout, arrangementKey: bandArrangement, shapeKey: null }
   }
 
@@ -455,7 +454,7 @@ export async function planLayout(
     const nsNodes = graph.nodes.filter((n) => n.namespace === namespace)
     const nsNodeIds = new Set(nsNodes.map((n) => n.id))
     const nsEdges = graph.edges.filter((e) => nsNodeIds.has(e.source) && nsNodeIds.has(e.target))
-    const layout = await elk.layout(elkSubgraph(namespace, nsNodes, nsEdges, sizes))
+    const layout = await elkLayout(elkSubgraph(namespace, nsNodes, nsEdges, sizes))
     bands.push({
       namespace,
       layout,

@@ -125,6 +125,7 @@ import {
   type NodePositionMap,
 } from './lib/nodePositions'
 import { keepDraggedPositions } from './lib/dragRefresh'
+import { layoutLatest } from './lib/layoutLatest'
 import type { EdgeRoute } from './lib/edgeRoute'
 import {
   EdgeDisplayContext,
@@ -264,11 +265,14 @@ async function loadTopology(
   bandArrangement: BandArrangement,
   canvas: Size,
   memoryRef: { readonly current: LayoutMemory },
-  collapsed: ReadonlySet<string>,
+  collapsedRef: { readonly current: ReadonlySet<string> },
 ) {
   const graph = await fetchTopology(namespace, protocol, source)
-  const result = await layoutTopology(graph, namespace, bandArrangement, canvas, memoryRef, collapsed)
-  return { ...result, fetchedAt: Date.now() }
+  const { input: collapsed, result } = await layoutLatest(
+    () => collapsedRef.current,
+    (current) => layoutTopology(graph, namespace, bandArrangement, canvas, memoryRef, current),
+  )
+  return { ...result, collapsed, fetchedAt: Date.now() }
 }
 
 // Status codes TopologyHandler (internal/api/topology.go) responds with:
@@ -284,6 +288,11 @@ function classifyTopologyError(err: unknown): { kind: ErrorKind; message: string
     if (err.status === HTTP_BAD_REQUEST) return { kind: 'invalid', message: err.message }
   }
   return { kind: 'unknown', message: err instanceof Error ? err.message : 'Failed to load topology' }
+}
+
+// The graph on screen stays as it was; the next refresh lays out again.
+function logLayoutError(err: unknown) {
+  console.error('layout failed', err)
 }
 
 function App() {
@@ -422,10 +431,17 @@ function App() {
   // layout. Cleared while a full load is in flight or after it failed, so
   // returning to a scope never reuses another scope's layout memory.
   const graphLoadedKey = useRef<string | null>(null)
+  // Counts full loads, so a background refresh can tell that one has started
+  // since. Not the key above: after a failed load there is none, and the
+  // refresh that recovers from it must still count.
+  const graphLoads = useRef(0)
   // Same idea for the Overview tab's cluster-wide response.
   const overviewLoadedKey = useRef<string | null>(null)
-  // A layout run started under another collapsed set is discarded, not drawn.
+  // A layout run started under another set is redone or dropped, not drawn.
   const collapsedRef = useRef<ReadonlySet<string>>(new Set())
+  // The newest graph accepted, so a Rearrange or collapse that was still
+  // being laid out when it arrived ends up on it, not on the older one.
+  const latestDataRef = useRef<{ graph: Graph; fetchedAt: number } | null>(null)
   // The graph pane: its size drives the 'auto' band shape (issue #81), and
   // it takes keyboard focus for panning and zooming.
   const canvasRef = useRef<HTMLElement>(null)
@@ -598,12 +614,15 @@ function App() {
   // (or namespace/protocol/band-arrangement-change-triggered) load.
   const refreshInBackground = useCallback(
     (cancelledRef: { current: boolean }): Promise<void> => {
-      const collapsed = collapsedRef.current
-      return loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
-        .then(({ memory, ...result }) => {
-          if (cancelledRef.current || collapsedRef.current !== collapsed) return
+      const load = graphLoads.current
+      const outdated = () => cancelledRef.current || graphLoads.current !== load
+      return loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsedRef)
+        .then(({ memory, collapsed, ...result }) => {
+          if (outdated() || collapsedRef.current !== collapsed) return
           layoutMemoryRef.current = memory
+          latestDataRef.current = { graph: result.graph, fetchedAt: result.fetchedAt }
           saveLayoutMemory(namespaceParam, memory)
+          graphLoadedKey.current = graphScopeKey
           setState((prev) => ({
             status: 'ready',
             scope: graphScopeKey,
@@ -616,7 +635,7 @@ function App() {
           console.error('background topology refresh failed', err)
           // Same guard as success: a refresh that outlived its scope says
           // nothing about the view now on screen.
-          if (!cancelledRef.current && collapsedRef.current === collapsed) dispatchGraphHealth('failed')
+          if (!outdated()) dispatchGraphHealth('failed')
         })
     },
     [namespaceParam, protocol, source, bandArrangement, graphScopeKey, canvasSize],
@@ -636,6 +655,7 @@ function App() {
 
     let cancelled = false
     graphLoadedKey.current = null
+    graphLoads.current++
     setState({ status: 'loading' })
     dispatchGraphHealth('reset')
     setSelectedFlowId(null)
@@ -647,13 +667,13 @@ function App() {
     // lands on the same grid (and the positions dragged in it) unless the
     // canvas has changed enough to make another one clearly better.
     layoutMemoryRef.current = { ...EMPTY_LAYOUT_MEMORY, shapeKey: loadBandShape(namespaceParam) }
-    const collapsed = loadCollapsedNamespaces(namespaceParam)
-    collapsedRef.current = collapsed
+    collapsedRef.current = loadCollapsedNamespaces(namespaceParam)
 
-    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsed)
-      .then(({ memory, ...result }) => {
+    loadTopology(namespaceParam, protocol, source, bandArrangement, canvasSize(), layoutMemoryRef, collapsedRef)
+      .then(({ memory, collapsed, ...result }) => {
         if (cancelled || collapsedRef.current !== collapsed) return
         layoutMemoryRef.current = memory
+        latestDataRef.current = { graph: result.graph, fetchedAt: result.fetchedAt }
         saveLayoutMemory(namespaceParam, memory)
         graphLoadedKey.current = graphScopeKey
         setState({ status: 'ready', scope: graphScopeKey, ...result })
@@ -1262,31 +1282,43 @@ function App() {
   // window also re-fits the arrangement.
   function handleRearrange() {
     if (state.status !== 'ready') return
-    const { scope: loadedScope, graph, view, fetchedAt } = state
-    if (layoutMemoryRef.current.scope) clearNodePositions(layoutMemoryRef.current.scope)
-    planLayout(view.graph, bandArrangement, canvasSize(), null, workloadPorts(graph)).then((plan) => {
+    const loadedScope = state.scope
+    layoutLatest(
+      () => ({ data: latestDataRef.current!, collapsed: collapsedRef.current }),
+      async ({ data, collapsed }) => {
+        const view = collapseGraph(data.graph, collapsed)
+        return { view, plan: await planLayout(view.graph, bandArrangement, canvasSize(), null, workloadPorts(data.graph)) }
+      },
+      (a, b) => a.data === b.data && a.collapsed === b.collapsed,
+    ).then(({ input: { data, collapsed }, result: { view, plan } }) => {
+      if (graphLoadedKey.current !== graphScopeKey || collapsedRef.current !== collapsed) return
+      const { nodes, edges, positions, routes } = finishLayout(plan)
+      // Only now is it safe to forget the old positions.
+      if (layoutMemoryRef.current.scope) clearNodePositions(layoutMemoryRef.current.scope)
       const scope = positionScopeKey(namespaceParam, plan.arrangementKey)
       clearNodePositions(scope)
-      const { nodes, edges, positions, routes } = finishLayout(plan)
       layoutMemoryRef.current = { scope, shapeKey: plan.shapeKey, positions: positionsToRecord(positions), routes }
       saveLayoutMemory(namespaceParam, layoutMemoryRef.current)
-      setState({ status: 'ready', scope: loadedScope, nodes, edges, graph, view, fetchedAt })
-    })
+      // A new set, so a layout planned for the old arrangement is redone.
+      collapsedRef.current = new Set(collapsed)
+      setState({ status: 'ready', scope: loadedScope, nodes, edges, view, graph: data.graph, fetchedAt: data.fetchedAt })
+    }).catch(logLayoutError)
   }
 
   function handleCollapsedChange(next: ReadonlySet<string>) {
     collapsedRef.current = next
     saveCollapsedNamespaces(namespaceParam, next)
     if (state.status !== 'ready') return
-    const { scope, graph, fetchedAt } = state
-    layoutTopology(graph, namespaceParam, bandArrangement, canvasSize(), layoutMemoryRef, next).then(
-      ({ memory, ...result }) => {
-        if (collapsedRef.current !== next) return
-        layoutMemoryRef.current = memory
-        saveLayoutMemory(namespaceParam, memory)
-        setState({ status: 'ready', scope, ...result, fetchedAt })
-      },
-    )
+    const { scope } = state
+    layoutLatest(
+      () => latestDataRef.current!,
+      ({ graph }) => layoutTopology(graph, namespaceParam, bandArrangement, canvasSize(), layoutMemoryRef, next),
+    ).then(({ input: { fetchedAt }, result: { memory, ...result } }) => {
+      if (collapsedRef.current !== next) return
+      layoutMemoryRef.current = memory
+      saveLayoutMemory(namespaceParam, memory)
+      setState({ status: 'ready', scope, ...result, fetchedAt })
+    }).catch(logLayoutError)
   }
 
   const graphNamespaces =
