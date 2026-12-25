@@ -1,10 +1,14 @@
 import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+// Loaded up front: FakeWorker imports it on first use, which is slow enough
+// to time out the first test's wait for a graph.
+import 'elkjs/lib/elk-worker.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import type { Graph } from './lib/topology'
 import { loadDisplayOptions, saveDisplayOptions, DEFAULT_DISPLAY_OPTIONS } from './lib/displayOptions'
 import { loadFocusDepth, saveFocusDepth } from './lib/focusDepth'
+import { FakeWorker } from './test/fakeWorker'
 
 const REFRESH_MS = 15000
 const ALL = '__all__'
@@ -803,5 +807,223 @@ describe('App deep links', () => {
     await user.click(screen.getByRole('button', { name: 'Copy link' }))
     expect(await navigator.clipboard.readText()).toBe(window.location.href)
     expect(window.location.search).toBe(`?${A_TO_B}`)
+  })
+})
+
+// Issue #126: layout runs in a worker, so other clicks land while it does.
+describe('App layout in flight', () => {
+  type Request = { id: number; graph: { id: string; children: { id: string }[] } }
+  // While held, layouts wait for release(); each lines its boxes up in a row
+  // starting at `x`, so a test can tell which layout is on screen.
+  function holdLayouts() {
+    const held: { request: Request; answer: (x?: number) => void }[] = []
+    vi.spyOn(FakeWorker.prototype, 'postMessage').mockImplementation(function (this: FakeWorker, message) {
+      const request = message as Request
+      held.push({
+        request,
+        answer: (x = 0) => {
+          const children = request.graph.children.map((child, i) => ({ ...child, x: x + i * 400, y: 0 }))
+          this.onmessage?.({ data: { id: request.id, data: { ...request.graph, children } } })
+        },
+      })
+    })
+    // Answers held layouts, and the ones they lead to, until none is left.
+    const release = async (x?: number) => {
+      while (held.length > 0) {
+        await act(async () => {
+          held.splice(0).forEach(({ answer }) => answer(x))
+          await new Promise((resolve) => setTimeout(resolve, 20))
+        })
+      }
+    }
+    return { held, release }
+  }
+
+  const twoNamespaces = (rate: number): Graph => ({
+    nodes: [
+      { id: 'data/c', name: 'c', namespace: 'data' },
+      { id: 'data/d', name: 'd', namespace: 'data' },
+      { id: 'shop/a', name: 'a', namespace: 'shop' },
+    ],
+    edges: [{ source: 'shop/a', target: 'data/c', rate, metric: 'bytes', query: '' }],
+  })
+  const rate = () => screen.getAllByRole('row').at(-1)?.textContent
+  const boxAt = (id: string) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)?.style.transform
+  const savedPositions = () =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith('kubelynx.nodePositions.'))
+      .map((key) => localStorage.getItem(key))
+
+  it('recovers from a failed first load, and Rearrange works on the recovered graph', async () => {
+    topology = () => fail(502, 'prometheus down')
+    const user = userEvent.setup({ delay: null })
+    render(<App />)
+    await screen.findByText(/prometheus down/)
+
+    topology = () => ok(twoNamespaces(100))
+    tick()
+    await screen.findByText('3 workloads · 1 flows')
+
+    const { held, release } = holdLayouts()
+    const before = boxAt('data/d')
+    await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+    await waitFor(() => expect(held.length).toBeGreaterThan(0))
+    await release(1000)
+    expect(boxAt('data/d')).not.toBe(before)
+  })
+
+  // By label: jsdom measures nothing, so React Flow may keep nodes invisible,
+  // and roles skip those.
+  const collapse = (user: ReturnType<typeof userEvent.setup>, namespace: string) =>
+    user.click(screen.getByLabelText(`Collapse namespace ${namespace}`))
+
+  async function renderTwoNamespaces() {
+    topology = () => ok(twoNamespaces(1024))
+    const user = userEvent.setup({ delay: null })
+    render(<App />)
+    await screen.findByText('3 workloads · 1 flows')
+    expect(rate()).toContain('1.0 KB/s')
+    return user
+  }
+
+  it('drops a Rearrange that finishes after the scope changed', async () => {
+    const user = await renderLoadedGraph()
+    const saved = savedPositions()
+    const { held, release } = holdLayouts()
+    await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+    await until(() => expect(held).toHaveLength(1))
+
+    topology = never
+    await user.click(screen.getByRole('button', { name: 'Istio' }))
+    await screen.findByText('Loading topology…')
+    await release()
+
+    expect(screen.getByText('Loading topology…')).toBeInTheDocument()
+    expect(savedPositions()).toEqual(saved)
+  })
+
+  it('keeps the saved positions when a Rearrange fails', async () => {
+    const user = await renderLoadedGraph()
+    const saved = savedPositions()
+    expect(saved).toHaveLength(1)
+    vi.spyOn(FakeWorker.prototype, 'postMessage').mockImplementation(function (this: FakeWorker, message) {
+      this.onmessage?.({ data: { id: (message as Request).id, error: new Error('no layout') } })
+    })
+    await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+    await until(() => expect(console.error).toHaveBeenCalledWith('layout failed', expect.anything()))
+    expect(savedPositions()).toEqual(saved)
+  })
+
+  it('keeps both the newer data and the Rearrange when a refresh lands during it', async () => {
+    const user = await renderTwoNamespaces()
+    const before = boxAt('shop/a')
+    const { held, release } = holdLayouts()
+    await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+    await until(() => expect(held).toHaveLength(1))
+    const rearrange = held.splice(0)
+
+    topology = () => ok(twoNamespaces(4096))
+    tick()
+    await until(() => expect(held).toHaveLength(1))
+    await release()
+    expect(rate()).toContain('4.0 KB/s')
+    expect(boxAt('shop/a')).toBe(before)
+
+    held.push(...rearrange)
+    await release(5000)
+    expect(rate()).toContain('4.0 KB/s')
+    expect(boxAt('shop/a')).toContain('translate(5')
+  })
+
+  it('keeps both the newer data and a collapse when a refresh lands during it', async () => {
+    const user = await renderTwoNamespaces()
+    const { held, release } = holdLayouts()
+    await collapse(user, 'data')
+    await until(() => expect(held).toHaveLength(1))
+    const pending = held.splice(0)
+
+    topology = () => ok(twoNamespaces(4096))
+    tick()
+    await until(() => expect(held).toHaveLength(1))
+    await release()
+    expect(rate()).toContain('4.0 KB/s')
+
+    held.push(...pending)
+    await release()
+    expect(rate()).toContain('4.0 KB/s')
+    expect(boxAt('data/*')).toBeDefined()
+    expect(boxAt('data/c')).toBeUndefined()
+  })
+
+  it('ends on the last collapse when an earlier one finishes after it', async () => {
+    const user = await renderTwoNamespaces()
+    const { held, release } = holdLayouts()
+    await collapse(user, 'data')
+    await until(() => expect(held).toHaveLength(1))
+    const first = held.splice(0)
+    await collapse(user, 'shop')
+    await until(() => expect(held).toHaveLength(1))
+    await release()
+    held.push(...first)
+    await release()
+    expect(boxAt('data/*')).toBeDefined()
+    expect(boxAt('shop/*')).toBeDefined()
+  })
+
+  it("doesn't let a refresh from before a Rearrange or collapse undo it", async () => {
+    const user = await renderTwoNamespaces()
+    const { held, release } = holdLayouts()
+    tick()
+    await until(() => expect(held).toHaveLength(1))
+    const refresh = held.splice(0)
+    await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+    await until(() => expect(held).toHaveLength(1))
+    await release(5000)
+    const rearranged = boxAt('shop/a')
+    expect(rearranged).toContain('translate(5')
+
+    held.push(...refresh)
+    await release()
+    expect(boxAt('shop/a')).toBe(rearranged)
+
+    tick()
+    await until(() => expect(held).toHaveLength(1))
+    const second = held.splice(0)
+    await collapse(user, 'data')
+    await until(() => expect(held).toHaveLength(1))
+    await release()
+    held.push(...second)
+    await release()
+    expect(boxAt('data/*')).toBeDefined()
+    expect(boxAt('data/c')).toBeUndefined()
+  })
+
+  // jsdom has no layout, so the canvas is the window's size: resizing it
+  // makes Rearrange pick another band shape.
+  it("doesn't let a refresh planned before a Rearrange bring back the old band shape", async () => {
+    const user = await renderTwoNamespaces()
+    const shape = () => localStorage.getItem('kubelynx.bandShape.default')
+    const before = shape()
+    const { held, release } = holdLayouts()
+    tick()
+    await until(() => expect(held).toHaveLength(1))
+    const refresh = held.splice(0)
+
+    const [width, height] = [window.innerWidth, window.innerHeight]
+    try {
+      Object.assign(window, { innerWidth: 3000, innerHeight: 200 })
+      await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+      await until(() => expect(held).toHaveLength(1))
+      await release()
+      const after = shape()
+      expect(after).not.toBe(before)
+
+      Object.assign(window, { innerWidth: width, innerHeight: height })
+      held.push(...refresh)
+      await release()
+      expect(shape()).toBe(after)
+    } finally {
+      Object.assign(window, { innerWidth: width, innerHeight: height })
+    }
   })
 })
