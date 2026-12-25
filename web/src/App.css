@@ -330,7 +330,8 @@ body,
    "Refresh recovered", so it is visually hidden and out of the header's flex
    flow: no stray gap. With no top/left it stays at its static position, so it
    needs no positioned ancestor. */
-.refresh-status__region--idle {
+.refresh-status__region--idle,
+.copy-link__status {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -384,6 +385,46 @@ body,
 .namespace-multiselect[open] > .header-control {
   background: var(--surface-hover);
   border-color: var(--border-selected);
+}
+
+.copy-link {
+  position: relative;
+}
+
+/* Fixed width so the "Copied" label swap doesn't nudge its neighbours. */
+.copy-link__button {
+  justify-content: center;
+  min-width: 80px;
+}
+
+/* Pinned to the viewport's gutter, just below the button: the button can sit
+   near either edge when the header wraps. */
+.header-menu__panel.copy-link__panel {
+  position: fixed;
+  top: auto;
+  right: 16px;
+  margin-top: 6px;
+  width: min(360px, calc(100vw - 32px));
+  padding: 12px;
+}
+
+.copy-link__manual {
+  display: grid;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.copy-link__field {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
 }
 
 /* Fixed width so the Pause/Resume label swap doesn't nudge its neighbours. */
@@ -672,13 +713,15 @@ body,
   outline-offset: 1px;
 }
 
-/* Below ~1480px (the measured one-line width with both sources, the
-   search field and the status line) the view and settings zones give way
-   first: settings tucks into the top-right corner beside the scope
-   controls, and search, the view zone and the status line drop to a second
-   row. Search spans the first two columns so it sits under the brand and
-   the start of the scope zone without stretching column one. */
-@media (max-width: 1480px) {
+/* One line needs up to 1870px, measured with both sources, the search field,
+   three-digit workload and flow counts, both issue counts and "Paused ·
+   updated 59m ago". The rare "Refresh failing" warning beside issue counts
+   needs about 2030px and can still wrap. Below 1870px the view and settings
+   zones give way first: settings tucks into the top-right corner beside the
+   scope controls, and search, the view zone and the status line drop to a
+   second row. Search spans the first two columns so it sits under the brand
+   and the start of the scope zone without stretching column one. */
+@media (max-width: 1870px) {
   .app__header {
     display: grid;
     grid-template-columns: auto auto minmax(0, 1fr) auto;
@@ -784,8 +827,17 @@ body,
   }
 
   .app__zone--settings {
+    display: contents;
+  }
+
+  .app__zone--settings > .header-menu {
     order: 2;
     margin-left: auto;
+  }
+
+  /* Beside the search field: the first row has no room for it. */
+  .copy-link {
+    order: 10;
   }
 
   .source-selector {
@@ -810,7 +862,8 @@ body,
 
   .app__zone--search {
     order: 9;
-    flex-basis: 100%;
+    /* The rest is Copy link and the gap. */
+    flex: 1 0 calc(100% - 88px);
   }
 
   .workload-search {

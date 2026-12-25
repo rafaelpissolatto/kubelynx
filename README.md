@@ -34,6 +34,7 @@ Every node is a **workload** (a Deployment, StatefulSet, DaemonSet… plus its n
 - **Issues summary** of erroring and plaintext flows, plus a *show only problems* view.
 - **Focus mode** on a workload, with caller and dependency depth (1 hop, 2 hops, all).
 - **Overview tab** with cluster-wide stats and traffic charts (rates, p95 latency with Istio).
+- **Shareable links**: the URL holds the namespaces, filters, selection and focus.
 - **Collapse or focus namespaces**, and filter by namespace and by HTTP, gRPC or TCP.
 - **Flows table** with search. Each flow shows the PromQL behind it.
 - **Layouts you can keep:** vertical, horizontal or auto band arrangement; dragged positions are remembered.

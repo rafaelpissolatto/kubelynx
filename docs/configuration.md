@@ -8,7 +8,7 @@ KubeLynx is configured with command-line flags. The Helm chart sets them from it
 | --- | --- | --- |
 | `-listen-addr` | `:8080` | Address to serve the API on |
 | `-prometheus-url` | `http://localhost:9090` | Base URL of the Prometheus server to query |
-| `-refresh-interval` | `15s` | How often the UI polls for fresh topology. A `?refreshInterval=<ms>` URL param overrides it per browser tab |
+| `-refresh-interval` | `15s` | How often the UI polls for fresh topology. A `?refreshInterval=<ms>` [URL parameter](#url-parameters) overrides it per browser tab |
 | `-namespace-warn-threshold` | `6` | When the namespace picker shows a non-blocking "large graphs may render slowly" warning: at this many namespaces from different prefix groups (the part before the first `-`), or "All namespaces" on a cluster with at least this many. `0` turns it off. Selections are never capped |
 | `-error-warn-percent` | `1` | Error percentage (5xx, failed gRPC calls and missing responses, as a share of an edge's request rate) at or above which the UI marks an Istio HTTP/gRPC edge as a warning. Must be above `0` and at most `-error-critical-percent` |
 | `-error-critical-percent` | `5` | Error percentage at or above which the UI marks an Istio HTTP/gRPC edge as critical. At most `100` |
@@ -18,6 +18,29 @@ KubeLynx is configured with command-line flags. The Helm chart sets them from it
 | `-prometheus-basic-auth-password-file` | none | File containing the Basic-auth password (surrounding whitespace trimmed). Re-read on every request, so a rotated Secret applies without a restart. Requires `-prometheus-basic-auth-username`. There is deliberately no literal-password flag. |
 | `-protocol-ports-file` | built-in defaults | JSON file overriding the HTTP/gRPC port classification, e.g. `{"http":["8081"],"grpc":["50052"]}` |
 | `-tcp-port-allowlist-file` | built-in defaults | JSON file overriding the TCP known-ports allowlist, e.g. `{"tcp":["80","443","8080"]}` |
+
+## URL parameters
+
+The UI keeps the current view in its URL, so you can reload it, bookmark it or send it to someone. **Copy link** in the header copies it. Defaults are left out.
+
+| Parameter | Example | Default | Description |
+| --- | --- | --- | --- |
+| `namespace` | `shop,payments` | `default` | Namespaces shown, comma-separated. `all` for every namespace |
+| `protocol` | `http` | `all` | Protocol filter: `all`, `http`, `grpc` or `tcp` |
+| `source` | `istio` | the backend's default | Telemetry source: `beyla` or `istio` |
+| `tab` | `overview` | `graph` | Active tab |
+| `workload` | `shop/cart` | none | Selected Workload |
+| `flow` | `shop/web,shop/cart,http,8080` | none | Selected flow: source, target, protocol, port. Protocol and port are left out when the flow has none. The edge of a collapsed namespace adds the metric as a fifth field |
+| `focus` | `2,all` | `1,1` | Focus depth around the selected Workload: callers, then dependencies, each `1`, `2` or `all`. `off` turns focus off |
+| `problems` | `1` | off | **Show only problems** |
+| `issues` | `erroring` | none | Flows table filtered by an issue count: `erroring` or `plaintext` |
+| `refreshInterval` | `5000` | `-refresh-interval` | Polling interval in milliseconds, at least `1000`. Only read, never written by the UI |
+
+- **Back and Forward** step through selections. Other changes update the current history entry.
+- **A Workload or flow that isn't in the graph** is dropped with a notice, and the rest of the view opens.
+- **Saved preferences** give way to the URL, so everyone who opens a link sees the same thing. A URL with any of these parameters except `refreshInterval` overrides the saved *Show only problems*. The saved focus depth is overridden only when the URL selects a Workload. Opening a link doesn't change what is saved.
+- **`namespace=default`** is written out when leaving it off would let a saved *Show only problems* change the view on reload.
+- **Not in the URL:** search text, table filter and sorting, zoom, node positions, collapsed namespaces, theme and the other Display options.
 
 ## Running the binary against a secured Prometheus
 

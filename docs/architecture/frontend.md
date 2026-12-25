@@ -15,6 +15,7 @@ Overview tab: /api/topology?namespace=all + /api/timeseries  (no extra summary e
 - **Polling pauses** when the browser tab is hidden (`useDocumentVisible`) and while the user presses **Pause**. It resumes with an immediate refresh.
 - **A failed background refresh** keeps the last graph on screen. It isn't flagged as stale yet (#123).
 - **Defaults come from the backend** (`/api/config`, `/api/sources` `default`, `/api/namespaces` `all`). The UI never hardcodes values the API owns. `?refreshInterval=<ms>` and `?source=` URL params override them for one tab.
+- **The URL carries the view** (`lib/viewUrl.ts`, `lib/useViewUrl.ts`; parameters in [Configuration](../configuration.md#url-parameters)). A new selection adds a history entry; every other change replaces the current one. A selection from the URL waits for its graph to load, and is dropped with a notice if the graph doesn't have it. A failed load leaves it waiting.
 
 ## Views
 

@@ -1,8 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import type { Graph } from './lib/topology'
+import { loadDisplayOptions, saveDisplayOptions, DEFAULT_DISPLAY_OPTIONS } from './lib/displayOptions'
+import { loadFocusDepth, saveFocusDepth } from './lib/focusDepth'
 
 const REFRESH_MS = 15000
 const ALL = '__all__'
@@ -25,6 +27,7 @@ const fail = (status: number, body: string) =>
 
 let topology: TopologyHandler
 let namespaces: () => Reply
+let sources: () => Reply
 let fetchMock: ReturnType<typeof vi.fn>
 
 function topologyCalls(filter: (params: URLSearchParams) => boolean = () => true) {
@@ -73,12 +76,13 @@ beforeEach(() => {
 
   topology = () => ok(graph)
   namespaces = () => ok({ namespaces: ['default'], all: ALL })
+  sources = () => ok({ sources: ['beyla', 'istio'], default: 'beyla' })
   fetchMock = vi.fn((input: RequestInfo | URL) => {
     const url = String(input)
     if (url === '/api/config') return Promise.resolve(ok({ refreshIntervalMs: REFRESH_MS, namespaceWarnThreshold: 0 }))
     if (url === '/api/namespaces') return Promise.resolve(namespaces())
     if (url === '/api/protocols') return Promise.resolve(ok({ protocols: ['all'] }))
-    if (url === '/api/sources') return Promise.resolve(ok({ sources: ['beyla', 'istio'], default: 'beyla' }))
+    if (url === '/api/sources') return Promise.resolve(sources())
     if (url.startsWith('/api/timeseries?')) return never()
     if (url.startsWith('/api/topology?')) {
       return Promise.resolve(topology(new URL(url, 'http://test').searchParams))
@@ -90,6 +94,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  // Unmount while the stubs exist: a graph drawn just now still has effects to run.
+  cleanup()
   vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -265,7 +271,7 @@ describe('App background refresh failures', () => {
     tick()
     await waitFor(() => expect(failing()).toBeInTheDocument())
     expect(screen.queryByText(/Updated/)).toBeNull()
-    expect(screen.getByRole('status')).toHaveTextContent('Refresh failing')
+    expect(refreshRegion()).toHaveTextContent('Refresh failing')
   })
 
   async function renderFailingGraph() {
@@ -567,5 +573,235 @@ describe('App background refresh failures', () => {
     await waitFor(() => expect(failing()).toBeNull())
     await until(() => expect(refreshRegion()).toHaveTextContent('Refresh recovered'))
     expect(screen.getByRole('button', { name: 'Pause' })).not.toHaveFocus()
+  })
+})
+
+// Issue #124: the URL carries the view.
+describe('App deep links', () => {
+  const A_TO_B = 'flow=default/a,default/b'
+  const at = (search: string) => window.history.replaceState(null, '', `/${search}`)
+  const url = () => window.location.search
+  const notice = () => screen.queryByText(/^Linked .* not found in this graph$/)
+  const openWorkload = (name: string) => screen.findByRole('heading', { level: 2, name })
+  const flowDetail = () => document.querySelector('.flow-detail')
+  const flowRow = () => screen.getByRole('row', { name: /default\/a/ })
+
+  // jsdom applies Back and Forward asynchronously, like a browser.
+  async function go(delta: number) {
+    await act(async () => {
+      const done = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+      window.history.go(delta)
+      await done
+    })
+  }
+
+  beforeEach(() => {
+    namespaces = () => ok({ namespaces: ['default', 'shop'], all: ALL })
+  })
+
+  it('restores the whole view from a link, without saving it as preferences', async () => {
+    const link = `?source=istio&workload=default/a&${A_TO_B}&focus=2,all&problems=1&issues=erroring`
+    at(link)
+    render(<App />)
+
+    await openWorkload('a')
+    expect(screen.getByRole('button', { name: 'Istio' })).toHaveAttribute('aria-pressed', 'true')
+    const depth = (name: string) => within(screen.getByRole('group', { name })).getByRole('button', { pressed: true })
+    expect(depth('Caller depth')).toHaveTextContent('2 hops')
+    expect(depth('Dependency depth')).toHaveTextContent('All')
+    expect(flowDetail()).toHaveTextContent('default/a → default/b')
+    expect(url()).toBe(link)
+    expect(notice()).toBeNull()
+    expect(loadFocusDepth()).toEqual({ upstream: 1, downstream: 1 })
+    expect(loadDisplayOptions().problemsOnly).toBe(false)
+  })
+
+  it("restores a selection when the source comes from the backend's default", async () => {
+    at('?workload=default/a')
+    let answer = (_reply: Response) => {}
+    sources = () => new Promise((resolve) => (answer = resolve))
+    await renderLoadedGraph()
+
+    // Learning the default source reloads the graph.
+    await act(async () => answer(ok({ sources: ['beyla', 'istio'], default: 'beyla' })))
+    await openWorkload('a')
+    expect(graphCalls().at(-1)?.get('source')).toBe('beyla')
+    expect(url()).toBe('?workload=default/a')
+  })
+
+  it("shows a link's defaults rather than the viewer's saved preferences", async () => {
+    saveFocusDepth({ upstream: 'all', downstream: 'all' })
+    saveDisplayOptions({ ...DEFAULT_DISPLAY_OPTIONS, problemsOnly: true })
+    at('?workload=default/a')
+    render(<App />)
+
+    await openWorkload('a')
+    expect(url()).toBe('?workload=default/a')
+  })
+
+  it('applies saved preferences when the URL describes no view', async () => {
+    saveDisplayOptions({ ...DEFAULT_DISPLAY_OPTIONS, problemsOnly: true })
+    at('?fixture=small')
+    await renderLoadedGraph()
+    expect(url()).toBe('?fixture=small&problems=1')
+  })
+
+  it('reproduces the view on reload even when saved preferences differ from it', async () => {
+    saveDisplayOptions({ ...DEFAULT_DISPLAY_OPTIONS, problemsOnly: true })
+    at('?namespace=default')
+    await renderLoadedGraph()
+    expect(url()).toBe('?namespace=default')
+
+    cleanup()
+    await renderLoadedGraph()
+    expect(url()).toBe('?namespace=default')
+  })
+
+  it('reproduces the view on reload after deselecting what a link selected', async () => {
+    saveDisplayOptions({ ...DEFAULT_DISPLAY_OPTIONS, problemsOnly: true })
+    at('?fixture=small&workload=default/a')
+    const user = userEvent.setup({ delay: null })
+    render(<App />)
+    await openWorkload('a')
+    await user.click(screen.getByRole('button', { name: '← All flows' }))
+    expect(url()).toBe('?fixture=small&namespace=default')
+
+    cleanup()
+    await renderLoadedGraph()
+    expect(url()).toBe('?fixture=small&namespace=default')
+  })
+
+  it("keeps a link's problems view out of the preferences when another option changes", async () => {
+    at('?problems=1')
+    const user = await renderLoadedGraph()
+    await user.click(screen.getByRole('button', { name: 'Display' }))
+    await user.click(within(screen.getByRole('group', { name: 'Minimap' })).getByRole('button', { name: 'Show' }))
+    expect(loadDisplayOptions()).toMatchObject({ minimap: true, problemsOnly: false })
+  })
+
+  it('tracks namespace, source and tab in place, keeping ?fixture=', async () => {
+    at('?fixture=istio-problems&refreshInterval=15000')
+    const user = await renderLoadedGraph()
+    const entries = window.history.length
+
+    await user.click(screen.getByLabelText('Namespaces: default'))
+    await user.click(screen.getByRole('checkbox', { name: 'shop' }))
+    await until(() => expect(url()).toBe('?fixture=istio-problems&refreshInterval=15000&namespace=default,shop'))
+    await user.click(screen.getByRole('button', { name: 'Istio' }))
+    await user.click(screen.getByRole('tab', { name: 'Overview' }))
+    expect(url()).toBe(
+      '?fixture=istio-problems&refreshInterval=15000&namespace=default,shop&source=istio&tab=overview',
+    )
+    expect(window.history.length).toBe(entries)
+  })
+
+  it('walks selections with Back and Forward without refetching', async () => {
+    const user = await renderLoadedGraph()
+    const entries = window.history.length
+    await user.click(flowRow())
+    expect(url()).toBe(`?${A_TO_B}`)
+    expect(window.history.length).toBe(entries + 1)
+    const calls = graphCalls().length
+
+    await go(-1)
+    expect(url()).toBe('')
+    expect(screen.getByText(/Select a flow to see/)).toBeInTheDocument()
+    await go(1)
+    expect(url()).toBe(`?${A_TO_B}`)
+    expect(flowDetail()).toHaveTextContent('default/a → default/b')
+    expect(window.history.length).toBe(entries + 1)
+    expect(graphCalls()).toHaveLength(calls)
+  })
+
+  it('restores the scope and the selection when Back crosses a change of source', async () => {
+    const user = await renderLoadedGraph()
+    await user.click(flowRow())
+    await user.click(flowRow())
+    const entries = window.history.length
+    await user.click(screen.getByRole('button', { name: 'Istio' }))
+    await until(() => expect(url()).toBe('?source=istio'))
+    await screen.findByText('2 workloads · 1 flows')
+
+    await go(-1)
+    await waitFor(() => expect(flowDetail()).toHaveTextContent('default/a → default/b'))
+    expect(url()).toBe(`?${A_TO_B}`)
+    expect(graphCalls().at(-1)?.get('source')).toBe('beyla')
+    expect(window.history.length).toBe(entries)
+
+    await go(1)
+    await until(() => expect(graphCalls().at(-1)?.get('source')).toBe('istio'))
+    await screen.findByText(/Select a flow to see/)
+    expect(url()).toBe('?source=istio')
+  })
+
+  it('drops an unknown selection with a notice and no history entry', async () => {
+    at('?workload=default/gone&flow=default/a,default/gone,tcp,80')
+    const entries = window.history.length
+    await renderLoadedGraph()
+
+    await waitFor(() => expect(notice()).toHaveTextContent('Linked workload and flow not found in this graph'))
+    expect(notice()?.closest('[role="status"]')).not.toBeNull()
+    expect(url()).toBe('')
+    expect(window.history.length).toBe(entries)
+  })
+
+  it('drops a selection that has gone stale by the time Back returns to it', async () => {
+    const user = await renderLoadedGraph()
+    await user.click(flowRow())
+    await user.click(flowRow())
+    await user.click(flowRow())
+    const entries = window.history.length
+    topology = () => ok({ ...graph, edges: [] })
+    tick()
+    await screen.findByText('2 workloads · 0 flows')
+
+    // Two back: a pushed entry would drop the ones after it.
+    await go(-2)
+    expect(notice()).toHaveTextContent('Linked flow not found in this graph')
+    expect(url()).toBe('')
+    expect(window.history.length).toBe(entries)
+  })
+
+  it("doesn't call a selection stale when the first load failed, and restores it on recovery", async () => {
+    at('?source=istio&workload=default/a')
+    topology = () => fail(502, 'prometheus down')
+    render(<App />)
+    await screen.findByText(/prometheus down/)
+    expect(notice()).toBeNull()
+    expect(url()).toBe('?source=istio&workload=default/a')
+
+    topology = () => ok(graph)
+    tick()
+    await openWorkload('a')
+    expect(notice()).toBeNull()
+  })
+
+  it("doesn't carry a waiting selection into another scope the user picks", async () => {
+    at('?source=istio&workload=default/gone')
+    topology = () => fail(502, 'prometheus down')
+    const user = userEvent.setup({ delay: null })
+    render(<App />)
+    await screen.findByText(/prometheus down/)
+
+    topology = () => ok(graph)
+    await user.click(screen.getByRole('button', { name: 'Beyla' }))
+    await screen.findByText('2 workloads · 1 flows')
+    expect(notice()).toBeNull()
+    expect(url()).toBe('')
+  })
+
+  it('copies a link that names the view even when it is all defaults', async () => {
+    at('?fixture=small')
+    const user = await renderLoadedGraph()
+    await user.click(screen.getByRole('button', { name: 'Copy link' }))
+    expect(await navigator.clipboard.readText()).toBe(`${window.location.origin}/?fixture=small&namespace=default`)
+  })
+
+  it('copies the current selection', async () => {
+    const user = await renderLoadedGraph()
+    await user.click(flowRow())
+    await user.click(screen.getByRole('button', { name: 'Copy link' }))
+    expect(await navigator.clipboard.readText()).toBe(window.location.href)
+    expect(window.location.search).toBe(`?${A_TO_B}`)
   })
 })

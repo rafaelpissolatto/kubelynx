@@ -1,5 +1,4 @@
-// The app's top-level views. Tab state stays in component state (never the
-// URL): deep-linking the active tab is issue #124, deliberately not done.
+// The app's top-level views. The active one is in the URL (lib/viewUrl.ts).
 export type ViewTab = 'overview' | 'graph'
 
 export interface ViewTabDefinition {
