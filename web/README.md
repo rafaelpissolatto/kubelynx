@@ -19,7 +19,7 @@ To run it against a real cluster, see [docs/contributing/development.md](../docs
 | --- | --- |
 | `small` (default) | 6 Workloads, 8 Beyla flows across 3 namespaces |
 | `istio-problems` | Beyla and Istio data. Flows with errors (warning and critical), plaintext, mixed and unknown mTLS, and a Workload with no owner |
-| `big` | 326 Workloads and 1400+ flows across 9 namespaces, for layout and performance work. The page is very slow at this size (#126): turn off Traffic animation in the Display menu, Pause, or pick a few namespaces |
+| `big` | 326 Workloads and 1400+ flows across 9 namespaces, for layout and performance work. At this size the page draws only what is in view, and traffic animation is off unless you turn it on in the Display menu |
 | `empty` | No flows and no namespaces: the empty state |
 | `unreachable` | Prometheus is down: every endpoint that queries it returns 502 |
 | `flaky` | Same data as `small`, but topology fails in bursts: 2 successes, then 3 failures. Add `&refreshInterval=1000` to see the refresh warning appear and clear quickly. The count is shared by every tab on the dev server |

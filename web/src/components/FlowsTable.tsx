@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { flowId, type Flow } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { matchesFlowFilter } from '../lib/flowFilter'
@@ -14,6 +14,7 @@ import {
   type FlowSortKey,
   type SortDirection,
 } from '../lib/flowErrors'
+import { useRowWindow } from '../lib/useRowWindow'
 import { SecurityIcon } from './SecurityGlyph'
 import { ErrorIcon } from './ErrorGlyph'
 
@@ -61,6 +62,21 @@ export function FlowsTable({
   // ordering convenience, not a claim that the two units are comparable.
   const sortKey = showErrors ? sort.key : 'rate'
   const sorted = useMemo(() => sortFlows(filtered, sortKey, sort.direction), [filtered, sortKey, sort.direction])
+
+  // Only the rows near the view are mounted when there are many (issue #126);
+  // aria-rowcount and aria-rowindex still describe the whole table.
+  const tbodyRef = useRef<HTMLTableSectionElement>(null)
+  const selectedIndex = useMemo(
+    () => (selectedId === null ? -1 : sorted.findIndex((flow) => flowId(flow) === selectedId)),
+    [sorted, selectedId],
+  )
+  const { start, end, rowHeight } = useRowWindow(tbodyRef, sorted.length, selectedId, selectedIndex)
+  const spacer = (rows: number) =>
+    rows > 0 && (
+      <tr aria-hidden="true">
+        <td colSpan={showErrors ? 6 : 3} style={{ height: rows * rowHeight, padding: 0 }} />
+      </tr>
+    )
 
   function toggleSort(key: FlowSortKey) {
     setSort((prev) =>
@@ -110,7 +126,10 @@ export function FlowsTable({
         <p className="flows-table__empty">No flows match "{filterText}".</p>
       ) : (
         <div className="flows-table__scroll">
-          <table className={showErrors ? 'flows-table flows-table--wide' : 'flows-table'}>
+          <table
+            className={showErrors ? 'flows-table flows-table--wide' : 'flows-table'}
+            aria-rowcount={sorted.length + 1}
+          >
             <colgroup>
               <col />
               <col className="flows-table__col--port" />
@@ -120,7 +139,7 @@ export function FlowsTable({
               {showErrors && <col className="flows-table__col--errors" />}
             </colgroup>
             <thead>
-              <tr>
+              <tr aria-rowindex={1}>
                 <th className="flows-table__head-cell">Flow</th>
                 <th className="flows-table__head-cell">Port</th>
                 {showErrors ? sortableHead('rate') : <th className="flows-table__head-cell">Rate</th>}
@@ -129,8 +148,9 @@ export function FlowsTable({
                 {showErrors && sortableHead('errorPercent')}
               </tr>
             </thead>
-            <tbody>
-              {sorted.map((flow) => {
+            <tbody ref={tbodyRef}>
+              {spacer(start)}
+              {sorted.slice(start, end).map((flow, i) => {
                 const id = flowId(flow)
                 const selected = id === selectedId
                 const hidden = hiddenIds?.has(id) ?? false
@@ -139,6 +159,7 @@ export function FlowsTable({
                 return (
                   <tr
                     key={id}
+                    aria-rowindex={start + i + 2}
                     className={hidden ? 'flows-table__row flows-table__row--hidden' : 'flows-table__row'}
                     title={hidden ? 'Hidden on the graph (Display: hide low-traffic flows)' : undefined}
                     aria-selected={selected}
@@ -174,6 +195,7 @@ export function FlowsTable({
                   </tr>
                 )
               })}
+              {spacer(sorted.length - end)}
             </tbody>
           </table>
         </div>
