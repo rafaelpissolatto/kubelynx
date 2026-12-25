@@ -129,9 +129,11 @@ import { keepDraggedPositions } from './lib/dragRefresh'
 import { keepUnchangedNodes } from './lib/keepUnchanged'
 import { CULL_ABOVE_NODES } from './lib/largeGraph'
 import { layoutLatest } from './lib/layoutLatest'
+import { useAutoAnimation } from './lib/useAutoAnimation'
 import { useKeepCanvasFocus } from './lib/useKeepCanvasFocus'
 import type { EdgeRoute } from './lib/edgeRoute'
 import {
+  animatesTraffic,
   EdgeDisplayContext,
   hiddenFlowIds,
   loadDisplayOptions,
@@ -862,7 +864,7 @@ function App() {
     return `${state.graph.nodes.length} workloads · ${state.graph.edges.length} flows`
   }, [state])
 
-  const { edgeLabels, trafficAnimation, highlightPlaintext, problemsOnly } = displayOptions
+  const { edgeLabels, highlightPlaintext, problemsOnly } = displayOptions
   // Counted over every flow (what the flows table lists), so a count and the
   // table it filters always agree.
   const issues = useMemo(
@@ -993,6 +995,11 @@ function App() {
     })
   }, [state, hiddenEdges, emphasis, renderedSelection, accentColor])
 
+  // Not renderedEdges, which also draws a hidden flow while it's selected:
+  // selecting one must not flip the animation.
+  const drawnFlows = state.status === 'ready' ? state.edges.length - hiddenEdges.size : null
+  const autoAnimation = useAutoAnimation(drawnFlows)
+  const trafficAnimation = animatesTraffic(displayOptions.trafficAnimation, autoAnimation)
   const edgeDisplay = useMemo(
     () => ({ edgeLabels, trafficAnimation, highlightPlaintext, errorThresholds }),
     [edgeLabels, trafficAnimation, highlightPlaintext, errorThresholds],
@@ -1428,7 +1435,12 @@ function App() {
         <div className="app__zone app__zone--view" role="group" aria-label="View">
           {activeTab === 'graph' && (
             <>
-              <DisplayMenu options={displayOptions} onChange={handleDisplayOptionsChange} />
+              <DisplayMenu
+                options={displayOptions}
+                drawnFlows={drawnFlows ?? 0}
+                autoAnimation={autoAnimation}
+                onChange={handleDisplayOptionsChange}
+              />
               <button
                 type="button"
                 className="header-control"

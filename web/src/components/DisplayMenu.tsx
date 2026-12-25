@@ -1,14 +1,20 @@
 import {
   EDGE_LABEL_MODES,
   LOW_TRAFFIC_CUTOFFS,
+  TRAFFIC_ANIMATIONS,
   type DisplayOptions,
   type EdgeLabelMode,
   type LowTrafficCutoff,
+  type TrafficAnimation,
 } from '../lib/displayOptions'
+import { ANIMATE_AGAIN_AT_FLOWS, ANIMATE_UP_TO_FLOWS } from '../lib/largeGraph'
 import { HeaderMenu, HeaderMenuSection } from './HeaderMenu'
 
 interface DisplayMenuProps {
   options: DisplayOptions
+  // Flows on the canvas, and what 'Auto' traffic animation makes of them.
+  drawnFlows: number
+  autoAnimation: boolean
   onChange: (options: DisplayOptions) => void
 }
 
@@ -17,6 +23,8 @@ const EDGE_LABEL_LABELS: Record<EdgeLabelMode, string> = {
   rate: 'Rate',
   port: 'Port',
 }
+
+const ANIMATION_LABELS: Record<TrafficAnimation, string> = { auto: 'Auto', on: 'On', off: 'Off' }
 
 const CUTOFF_LABELS: Record<LowTrafficCutoff, string> = {
   0: 'Off',
@@ -67,7 +75,7 @@ const showHideText = (show: boolean) => (show ? 'Show' : 'Hide')
 // hide itself on a tiny graph either): the menu is a stable set of
 // preferences that persist across source switches, and the hint says it
 // only affects Istio flows.
-export function DisplayMenu({ options, onChange }: DisplayMenuProps) {
+export function DisplayMenu({ options, drawnFlows, autoAnimation, onChange }: DisplayMenuProps) {
   const set = <K extends keyof DisplayOptions>(key: K, value: DisplayOptions[K]) =>
     onChange({ ...options, [key]: value })
 
@@ -82,13 +90,19 @@ export function DisplayMenu({ options, onChange }: DisplayMenuProps) {
           onChange={(mode) => set('edgeLabels', mode)}
         />
       </HeaderMenuSection>
-      <HeaderMenuSection title="Traffic animation">
+      <HeaderMenuSection
+        title="Traffic animation"
+        hint={
+          `Auto turns it off above ${ANIMATE_UP_TO_FLOWS} flows, where it slows the page, and back on at ${ANIMATE_AGAIN_AT_FLOWS}.` +
+          (options.trafficAnimation === 'auto' ? ` ${drawnFlows} drawn now: ${autoAnimation ? 'on' : 'off'}.` : '')
+        }
+      >
         <Choice
           label="Traffic animation"
-          choices={ON_OFF}
+          choices={TRAFFIC_ANIMATIONS}
           selected={options.trafficAnimation}
-          text={onOffText}
-          onChange={(on) => set('trafficAnimation', on)}
+          text={(choice) => ANIMATION_LABELS[choice]}
+          onChange={(choice) => set('trafficAnimation', choice)}
         />
       </HeaderMenuSection>
       <HeaderMenuSection

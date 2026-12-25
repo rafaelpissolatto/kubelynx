@@ -196,7 +196,8 @@ async function measure(chrome: string, pageUrl: string) {
 
     await send('Performance.enable', { timeDomain: 'timeTicks' }, sessionId)
     await send('Page.enable', {}, sessionId)
-    const display = args.animation ? JSON.stringify({ trafficAnimation: args.animation === 'on' }) : null
+    // `false` rather than 'off', so builds from before 'auto' read it too.
+    const display = args.animation ? JSON.stringify({ trafficAnimation: args.animation === 'on' ? 'on' : false }) : null
     await send(
       'Page.addScriptToEvaluateOnNewDocument',
       { source: `(${observeLongTasks})(${JSON.stringify(display)})` },
