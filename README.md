@@ -62,7 +62,7 @@ KubeLynx needs a Prometheus that holds Beyla's or Istio's traffic metrics. Start
 | Nothing yet | [Install Prometheus, Beyla and KubeLynx](docs/install.md#start-from-nothing) |
 | Prometheus, but no traffic metrics | [Add Beyla, then KubeLynx](docs/install.md#prometheus-only) |
 | Prometheus and Beyla | [Check Beyla's labels and cardinality, then install KubeLynx](docs/install.md#prometheus-and-beyla) |
-| Prometheus and Istio | [Install KubeLynx only](docs/install.md#prometheus-and-istio) |
+| Prometheus and Istio | [Check Istio's metrics, then install KubeLynx](docs/install.md#prometheus-and-istio) |
 | Thanos, Mimir, OpenObserve or Grafana Cloud | [Point KubeLynx at its API, with a token or Basic auth](docs/install.md#a-hosted-or-remote-prometheus-api) |
 
 Then check that [it's working](docs/install.md#is-it-working).
