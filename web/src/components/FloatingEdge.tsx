@@ -1,11 +1,19 @@
-import { useContext, useState, type CSSProperties } from 'react'
-import { BaseEdge, useInternalNode, useStore, getSmoothStepPath, type EdgeProps, type InternalNode } from '@xyflow/react'
+import { useContext, useMemo, useState, type CSSProperties } from 'react'
+import {
+  BaseEdge,
+  useInternalNode,
+  useStore,
+  getSmoothStepPath,
+  type EdgeProps,
+  type InternalNode,
+} from '@xyflow/react'
 import { getEdgeParams } from '../lib/floatingEdge'
 import { EDGE_STROKE_WIDTH, type TrafficDots } from '../lib/layout'
 import type { Flow } from '../lib/topology'
 import { EdgeDisplayContext, edgeLabelText } from '../lib/displayOptions'
 import { edgeSecurityVariant, mtlsDescription, type EdgeSecurityVariant } from '../lib/flowSecurity'
 import { errorDescription, errorSeverity, type ErrorSeverity } from '../lib/flowErrors'
+import { fromWorkloadRects, type WorkloadRects } from '../lib/workloadRects'
 import { SecurityGlyphShape } from './SecurityGlyph'
 import { ErrorGlyphShape } from './ErrorGlyph'
 import {
@@ -119,28 +127,25 @@ function floatingElbowPath(sourceNode: InternalNode, targetNode: InternalNode): 
 //   onto someone else's detour, or persisted positions (#43) disagreeing
 //   with the layout a route came from, would otherwise leave an "avoiding"
 //   path drawn straight through a box.
-function routeIsLive(route: EdgeRoute, source: string, target: string, nodeLookup: Map<string, InternalNode>): boolean {
-  const sourceNode = nodeLookup.get(source)
-  const targetNode = nodeLookup.get(target)
-  if (!sourceNode || !targetNode) return false
+function routeIsLive(route: EdgeRoute, source: string, target: string, rects: WorkloadRects): boolean {
+  const sourceRect = rects.get(source)
+  const targetRect = rects.get(target)
+  if (!sourceRect || !targetRect) return false
   const obstacles: Rect[] = []
-  for (const [id, node] of nodeLookup) {
-    if (id === source || id === target || node.type !== 'workload') continue
-    obstacles.push({
-      ...node.internals.positionAbsolute,
-      width: node.measured.width ?? 0,
-      height: node.measured.height ?? 0,
-    })
+  for (const [id, rect] of rects) {
+    if (id !== source && id !== target) obstacles.push(rect)
   }
-  return chooseRoute([route], sourceNode.internals.positionAbsolute, targetNode.internals.positionAbsolute, obstacles) !== null
+  return chooseRoute([route], sourceRect, targetRect, obstacles) !== null
 }
 
 // Boxes the chevron must stay clear of: the shown label, and every other
 // workload box. Edges are drawn beneath nodes, and the floating elbow is
 // obstacle-unaware, so a chevron placed where the edge runs behind a box
-// would simply be hidden.
+// would simply be hidden. Boxes out of the edge's reach are left out: most
+// of a large graph is nowhere near any one edge (issue #126).
 function keepClearBoxes(
-  nodeLookup: Map<string, InternalNode>,
+  points: { x: number; y: number }[],
+  rects: WorkloadRects,
   source: string,
   target: string,
   label: KeepClear | null,
@@ -150,11 +155,19 @@ function keepClearBoxes(
   const boxes: KeepClear[] = []
   if (label) boxes.push(label)
   if (badge) boxes.push(badge)
-  for (const [id, node] of nodeLookup) {
-    if (id === source || id === target || node.type !== 'workload') continue
-    const halfWidth = (node.measured.width ?? 0) / 2
-    const halfHeight = (node.measured.height ?? 0) / 2
-    const { x, y } = node.internals.positionAbsolute
+  const reach = (CHEVRON_HALF + NODE_GAP) * scale
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const point of points) {
+    left = Math.min(left, point.x - reach)
+    top = Math.min(top, point.y - reach)
+    right = Math.max(right, point.x + reach)
+    bottom = Math.max(bottom, point.y + reach)
+  }
+  for (const [id, { x, y, width, height }] of rects) {
+    if (x > right || y > bottom || x + width < left || y + height < top) continue
+    if (id === source || id === target) continue
+    const halfWidth = width / 2
+    const halfHeight = height / 2
     boxes.push({ x: x + halfWidth, y: y + halfHeight, halfWidth, halfHeight, gap: NODE_GAP * scale })
   }
   return boxes
@@ -197,22 +210,28 @@ function DirectionMarks({
   // Computed inside the selector, with an equality check on the result, so
   // panning or dragging unrelated nodes doesn't re-render anything.
   const chevron = useStore(
-    (s) =>
-      points.length < 2
-        ? null
-        : chevronMark(
-            points,
-            BORDER_RADIUS,
-            CHEVRON_HALF * scale,
-            keepClearBoxes(
-              s.nodeLookup,
-              source,
-              target,
-              label && labelBox(label.text, label.x, label.y, scale),
-              badge && badgeBox(badge, scale),
-              scale,
-            ),
-          ),
+    useMemo(
+      () =>
+        fromWorkloadRects((rects) =>
+          points.length < 2
+            ? null
+            : chevronMark(
+                points,
+                BORDER_RADIUS,
+                CHEVRON_HALF * scale,
+                keepClearBoxes(
+                  points,
+                  rects,
+                  source,
+                  target,
+                  label && labelBox(label.text, label.x, label.y, scale),
+                  badge && badgeBox(badge, scale),
+                  scale,
+                ),
+              ),
+        ),
+      [points, source, target, label, badge, scale],
+    ),
     sameMark,
   )
   const head = points.length < 2 ? null : targetMark(points)
@@ -360,7 +379,12 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
   const route = data?.route as EdgeRoute | undefined
   // A boolean selector, so this edge only re-renders when the answer flips,
   // not on every node move or viewport change the store reports.
-  const routeLive = useStore((s) => (route ? routeIsLive(route, source, target, s.nodeLookup) : false))
+  const routeLive = useStore(
+    useMemo(
+      () => fromWorkloadRects((rects) => (route ? routeIsLive(route, source, target, rects) : false)),
+      [route, source, target],
+    ),
+  )
 
   if (!sourceNode || !targetNode) return null
 

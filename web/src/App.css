@@ -1173,6 +1173,11 @@ body,
   outline-offset: 2px;
 }
 
+/* React Flow's portal sits above the nodes; its own edges sit below them. */
+.react-flow__viewport-portal:has(> .detouring-edges) {
+  z-index: -1;
+}
+
 /* Structural only — FloatingEdge computes each edge's real attachment
    point from node geometry, so the handle itself never needs to be seen. */
 .workload-node__handle {
