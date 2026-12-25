@@ -54,16 +54,19 @@ One Go binary serves the API and the embedded UI, and queries Prometheus on each
 
 ## Quick start
 
-You need a Prometheus that holds Beyla's or Istio's metrics. If you use Beyla, apply the [cardinality profile](docs/operations/beyla-cardinality.md). With Istio, kube-state-metrics (scraped with `honor_labels: true`) is optional but gives workloads their kind. Pick a version from the [releases page](https://github.com/rafaelpissolatto/kubelynx/releases):
+KubeLynx needs a Prometheus that holds Beyla's or Istio's traffic metrics. Start from what you have:
 
-```sh
-helm install kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X.Y.Z \
-  -n kubelynx --create-namespace \
-  --set prometheus.url=http://prometheus-operated.monitoring.svc:9090
-kubectl port-forward -n kubelynx svc/kubelynx 8080:80   # then open http://localhost:8080
-```
+| You have | Do this |
+| --- | --- |
+| Nothing yet | [Install Prometheus, Beyla and KubeLynx](docs/install.md#start-from-nothing) |
+| Prometheus, but no traffic metrics | [Add Beyla, then KubeLynx](docs/install.md#prometheus-only) |
+| Prometheus and Beyla | [Check Beyla's labels and cardinality, then install KubeLynx](docs/install.md#prometheus-and-beyla) |
+| Prometheus and Istio | [Install KubeLynx only](docs/install.md#prometheus-and-istio) |
+| Thanos, Mimir, OpenObserve or Grafana Cloud | [Point KubeLynx at its API, with a token or Basic auth](docs/install.md#a-hosted-or-remote-prometheus-api) |
 
-KubeLynx has **no authentication of its own**. Keep it behind a port-forward, or put it behind your ingress auth before exposing it. For Prometheus credentials (bearer token or Basic auth), port tuning and every chart value, see [docs/install.md](docs/install.md).
+Then check that [it's working](docs/install.md#is-it-working).
+
+KubeLynx has **no authentication of its own**. Keep it behind a port-forward, or put it behind your ingress auth before exposing it. For port tuning and every chart value, see [docs/install.md](docs/install.md).
 
 ## Try it locally
 

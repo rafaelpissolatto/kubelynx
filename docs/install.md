@@ -1,23 +1,222 @@
 # Install
 
-## Prerequisites
+KubeLynx reads traffic metrics from a Prometheus you already run, or one you set up below. Start from what you have:
 
-- **Prometheus** (or a Prometheus-compatible API such as Thanos, Mimir or OpenObserve) reachable from the cluster.
-- **At least one telemetry source** writing to it:
-  - [Grafana Beyla](https://grafana.com/docs/beyla/) network metrics (`beyla_network_flow_bytes_total`). Apply the [cardinality profile](operations/beyla-cardinality.md) so it doesn't grow a series per connection.
-  - [Istio](https://istio.io/) telemetry (`istio_requests_total`, `istio_tcp_*`). HTTP/gRPC metrics need a waypoint in ambient mode.
-- **Optional: kube-state-metrics**, scraped with `honor_labels: true`, so Istio workloads show their kind ([details](architecture/telemetry-sources.md#workload-kind-from-kube-state-metrics)).
+| You have | Go to |
+| --- | --- |
+| Nothing yet | [Start from nothing](#start-from-nothing) |
+| Prometheus, but no traffic metrics | [Prometheus only](#prometheus-only) |
+| Prometheus and Beyla | [Prometheus and Beyla](#prometheus-and-beyla) |
+| Prometheus and Istio | [Prometheus and Istio](#prometheus-and-istio) |
+| Thanos, Mimir, OpenObserve or Grafana Cloud | [A hosted or remote Prometheus API](#a-hosted-or-remote-prometheus-api) |
 
-## Install with Helm
+Every path ends at [Is it working?](#is-it-working). The commands pin the release they were [tested with](#tested-versions). For a newer one, change `KUBELYNX_VERSION` (or `--version`) to one from the [releases page](https://github.com/rafaelpissolatto/kubelynx/releases).
 
-KubeLynx ships as a single container image: the Go backend serves the API and the embedded frontend ([ADR 0001](adr/0001-single-image-packaging.md)). The Helm chart installs one Deployment and one Service. Each release publishes both to GHCR under the same version: chart `X.Y.Z` runs image `ghcr.io/rafaelpissolatto/kubelynx:X.Y.Z`. Pick a version from the [releases page](https://github.com/rafaelpissolatto/kubelynx/releases).
+## Start from nothing
+
+Three installs, then a port-forward. The Prometheus is small (6 hours of retention, 512 MiB memory limit, no persistent volume): enough to evaluate KubeLynx, but not a production setup.
+
+1. Install Prometheus and kube-state-metrics, with the values from the dev lab:
+
+   ```sh
+   export KUBELYNX_VERSION=0.12.3
+   helm install prometheus kube-prometheus-stack \
+     --repo https://prometheus-community.github.io/helm-charts --version 96.2.1 \
+     -n monitoring --create-namespace \
+     -f https://raw.githubusercontent.com/rafaelpissolatto/kubelynx/v$KUBELYNX_VERSION/dev/prometheus/values.yaml \
+     --set grafana.enabled=false --set nodeExporter.enabled=false
+   ```
+
+2. Install Beyla, with the recommended cardinality profile:
+
+   ```sh
+   BEYLA=https://raw.githubusercontent.com/rafaelpissolatto/kubelynx/v$KUBELYNX_VERSION/dev/beyla
+   kubectl apply -f $BEYLA/00-rbac.yaml -f $BEYLA/10-configmap.yaml \
+     -f $BEYLA/20-daemonset.yaml -f $BEYLA/30-service-servicemonitor.yaml
+   ```
+
+3. Install KubeLynx:
+
+   ```sh
+   helm install kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version $KUBELYNX_VERSION \
+     -n kubelynx --create-namespace \
+     --set prometheus.url=http://prometheus-operated.monitoring.svc:9090
+   ```
+
+4. Forward its port, then open `http://localhost:8080/?namespace=all`:
+
+   ```sh
+   kubectl port-forward -n kubelynx svc/kubelynx 8080:80
+   ```
+
+Beyla runs a privileged pod with host networking on every node, so the namespace's Pod Security level must allow `privileged`.
+
+An idle cluster has little traffic to draw. To add a small client and server, apply the lab's demo (remove it with `kubectl delete -f` and the same URL):
 
 ```sh
-helm install kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X.Y.Z \
+kubectl apply -f https://raw.githubusercontent.com/rafaelpissolatto/kubelynx/v$KUBELYNX_VERSION/dev/beyla/40-demo-traffic.yaml
+```
+
+Next: [Is it working?](#is-it-working)
+
+## Prometheus only
+
+Install Beyla, get your Prometheus to scrape it, then install KubeLynx.
+
+**1. Beyla.** The manifests hardcode the `monitoring` namespace. Set `NS` to an existing namespace, usually the one Prometheus runs in, and `sed` rewrites them:
+
+```sh
+export KUBELYNX_VERSION=0.12.3
+export NS=monitoring
+for f in 00-rbac 10-configmap 20-daemonset 30-service-servicemonitor; do
+  curl -fsSL https://raw.githubusercontent.com/rafaelpissolatto/kubelynx/v$KUBELYNX_VERSION/dev/beyla/$f.yaml |
+    sed "s/namespace: monitoring/namespace: $NS/" | kubectl apply -f -
+done
+```
+
+**2. The ServiceMonitor label.** By default, kube-prometheus-stack only scrapes ServiceMonitors labelled with its own Helm release. Beyla's has no such label, so Prometheus ignores it without an error. See what yours selects:
+
+```sh
+kubectl get prometheus -A -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,SELECTOR:.spec.serviceMonitorSelector,NAMESPACES:.spec.serviceMonitorNamespaceSelector'
+```
+
+If `SELECTOR` is `map[matchLabels:map[release:prometheus]]`, add that label, with your own value:
+
+```sh
+kubectl label servicemonitor beyla -n $NS release=prometheus
+```
+
+If `SELECTOR` is `map[]`, every ServiceMonitor is selected and there's nothing to add. If `NAMESPACES` isn't `map[]`, `$NS` must match it too.
+
+**No Prometheus Operator?** The last manifest then fails with `no matches for kind "ServiceMonitor"`, but its Service is created. Skip the label and add a scrape job to your Prometheus configuration, with your namespace in the name:
+
+```yaml
+scrape_configs:
+  - job_name: beyla
+    scrape_interval: 15s
+    dns_sd_configs:
+      - names: [beyla.monitoring.svc.cluster.local]
+        type: A
+        port: 9090
+```
+
+**3. KubeLynx.** Follow [Install KubeLynx](#install-kubelynx), then [Is it working?](#is-it-working)
+
+## Prometheus and Beyla
+
+Check that your Beyla exports what KubeLynx needs before you [install it](#install-kubelynx). Run these in Prometheus:
+
+| Query | You want |
+| --- | --- |
+| `count(beyla_network_flow_bytes_total{k8s_src_namespace!="",k8s_src_owner_name!="",k8s_src_owner_type!="",k8s_dst_namespace!="",k8s_dst_owner_name!="",k8s_dst_owner_type!="",transport!="",dst_port!="",direction!=""})` | A number. An empty result means network metrics are off, or labels are missing |
+| `count(beyla_network_flow_bytes_total)` | A number that stays steady. If it keeps climbing, `dst_port` holds ephemeral ports |
+
+Both are fixed by the [cardinality profile](operations/beyla-cardinality.md#recommended-default-profile).
+
+**If you installed the `grafana/beyla` Helm chart**, its default values drop every flow to or from a workload named `kube*` or `*prometheus*` (among others), KubeLynx included. Helm merges your values into those defaults, so the filter stays until you set it to `null`. By default the chart also runs in application mode, with no Service or ServiceMonitor to scrape. Put the profile under `config.data` and add:
+
+```yaml
+preset: network
+service:
+  enabled: true
+serviceMonitor:
+  enabled: true
+  additionalLabels:
+    release: prometheus   # what your Prometheus selects
+config:
+  data:
+    filter:
+      network:
+        k8s_src_owner_name: null
+        k8s_dst_owner_name: null
+```
+
+Then [install KubeLynx](#install-kubelynx) and check: [Is it working?](#is-it-working)
+
+## Prometheus and Istio
+
+You don't need Beyla. KubeLynx reads the standard Istio metrics: `istio_tcp_sent_bytes_total` and `istio_tcp_received_bytes_total`, plus `istio_requests_total` for HTTP and gRPC. In ambient mode, only waypoints report `istio_requests_total`; without one you get TCP edges only.
+
+**1. Check that Prometheus has them:** `count(istio_tcp_sent_bytes_total)` and `count(istio_requests_total)`. If they're empty and you run the Prometheus Operator, start from the lab's PodMonitor. It hardcodes the `monitoring` namespace and the lab's mesh namespaces, so list your own (`istio-system`, plus every namespace with a waypoint):
+
+```sh
+export KUBELYNX_VERSION=0.12.3
+export NS=monitoring
+curl -fsSL https://raw.githubusercontent.com/rafaelpissolatto/kubelynx/v$KUBELYNX_VERSION/dev/istio/podmonitor.yaml |
+  sed -e "s/namespace: monitoring/namespace: $NS/" \
+      -e 's/matchNames: .*/matchNames: [istio-system, my-namespace]/' | kubectl apply -f -
+kubectl label podmonitor istio -n $NS release=prometheus
+```
+
+The label is for a Prometheus that selects PodMonitors by Helm release (`podMonitorSelector`), the same default as for [ServiceMonitors](#prometheus-only). Use your own value, or skip it if yours selects everything.
+
+**2. [Install KubeLynx](#install-kubelynx)**, then open `http://localhost:8080/?source=istio&namespace=all`. Without Beyla you need both parameters: the UI starts on the Beyla source, and shows the source switch only when both sources have data.
+
+**Optional: kube-state-metrics**, scraped with `honor_labels: true` (kube-prometheus-stack does this), so Istio workloads show their kind ([details](architecture/telemetry-sources.md#workload-kind-from-kube-state-metrics)).
+
+Next: [Is it working?](#is-it-working)
+
+## A hosted or remote Prometheus API
+
+KubeLynx only needs the Prometheus query API, so Thanos, Mimir, OpenObserve and Grafana Cloud work too. Get Beyla or Istio metrics into it as you do your other metrics, point `prometheus.url` at the base URL (the part before `/api/v1/query`), and set up [authentication](#prometheus-authentication). A multi-tenant Mimir that needs an `X-Scope-OrgID` header isn't supported yet.
+
+## Install KubeLynx
+
+KubeLynx ships as a single container image: the Go backend serves the API and the embedded frontend ([ADR 0001](adr/0001-single-image-packaging.md)). The Helm chart installs one Deployment and one Service. Each release publishes both to GHCR under the same version: chart `X.Y.Z` runs image `ghcr.io/rafaelpissolatto/kubelynx:X.Y.Z`.
+
+```sh
+helm install kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version 0.12.3 \
   -n kubelynx --create-namespace \
   --set prometheus.url=http://prometheus-operated.monitoring.svc:9090
-kubectl port-forward -n kubelynx svc/kubelynx 8080:80   # then open http://localhost:8080
+kubectl port-forward -n kubelynx svc/kubelynx 8080:80
 ```
+
+Then open `http://localhost:8080/?namespace=all`.
+
+`prometheus-operated` is the Service the Prometheus Operator creates in the namespace of each Prometheus. Change `monitoring` to that namespace, or use your own Prometheus URL.
+
+## Is it working?
+
+Give it a few minutes after the install: Prometheus has to pick up the new target and scrape it a few times before rates appear.
+
+**1. Prometheus has the metrics.** Run the query for your source in Prometheus. A number is good, an empty result isn't.
+
+| Source | Query | If it's empty |
+| --- | --- | --- |
+| Beyla | `count(beyla_network_flow_bytes_total)` | Run `up{job="beyla"}`. Empty: Prometheus doesn't scrape Beyla ([ServiceMonitor label](#prometheus-only)). `0`: the scrape fails. `1`: Beyla is scraped but exports no flows, so check its logs and `network.enable` |
+| Istio, HTTP and gRPC | `count(istio_requests_total)` | No waypoint, or it isn't scraped ([PodMonitor](#prometheus-and-istio)) |
+| Istio, TCP | `count(istio_tcp_sent_bytes_total)` | ztunnel isn't scraped, or no namespace is enrolled in the mesh |
+
+With the Prometheus Operator, you can run it without a port-forward:
+
+```sh
+kubectl get --raw '/api/v1/namespaces/monitoring/services/prometheus-operated:9090/proxy/api/v1/query?query=count(beyla_network_flow_bytes_total)'
+```
+
+**2. KubeLynx sees them.** With the port-forward running, `sources` lists each source that has data:
+
+```sh
+curl -s localhost:8080/api/sources
+# {"sources":["beyla"],"default":"beyla"}
+```
+
+**3. The UI draws them.** Open `http://localhost:8080/?namespace=all` (add `&source=istio` for Istio). You should see workloads grouped by namespace, with edges between them. Without `?namespace=all`, the UI starts on the `default` namespace, which often has little or no traffic.
+
+If not, look up the message you see in [Troubleshooting](operations/troubleshooting.md#what-the-ui-shows).
+
+### Tested versions
+
+The commands above were run on a single-node kind cluster (arm64, Linux 6.8) with:
+
+| Component | Version |
+| --- | --- |
+| Kubernetes | v1.37.0 |
+| KubeLynx chart and image | 0.12.3 |
+| kube-prometheus-stack | 96.2.1 (Prometheus v3.17.0) |
+| Beyla | 3.28.0 |
+| `grafana/beyla` chart | 1.16.22, with Beyla 3.28.0 and 3.46.0 |
+| Istio, ambient mode | 1.31.4 |
+| Helm | 4.3.2 |
 
 ## Install from a checkout
 
