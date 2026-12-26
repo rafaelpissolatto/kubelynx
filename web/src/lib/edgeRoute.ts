@@ -2,10 +2,14 @@ export type Point = { x: number; y: number }
 
 // An obstacle-aware orthogonal edge path, rather than a client-side elbow
 // between two endpoints: computed by ELK during layout (issue #39), or by our
-// own router for an edge between namespaces (`byRouter`, issue #46).
+// own router for an edge ELK's doesn't fit (`byRouter`, issue #46).
 // `source`/`target` record where the two endpoint nodes were, since the route
-// is only valid relative to those spots.
-export type EdgeRoute = { points: Point[]; source: Point; target: Point; byRouter?: true }
+// is only valid relative to those spots. `elk` is the route of ELK's that one
+// from our router stands in for: it is used again if it ever fits again.
+export type EdgeRoute = { points: Point[]; source: Point; target: Point; byRouter?: true; elk?: EdgeRoute }
+
+export const elkRouteOf = (route: EdgeRoute | undefined): EdgeRoute | undefined =>
+  route?.byRouter ? route.elk : route
 
 // Movement below this (in flow units) is treated as "not moved", absorbing
 // float noise from repeated position round-trips through storage.

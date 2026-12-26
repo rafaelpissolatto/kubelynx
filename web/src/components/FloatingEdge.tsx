@@ -116,10 +116,8 @@ function floatingElbowPath(sourceNode: InternalNode, targetNode: InternalNode): 
 // - Both endpoints must have moved by the same offset since layout (an
 //   untouched pair, or a namespace band dragged as one block) — see
 //   placeRoute. Dragging one endpoint on its own makes the route stale, and
-//   the edge reverts to the floating elbow. One between two namespaces is
-//   routed again on a reload, which keeps the dragged positions, or when a
-//   Workload comes, goes or changes size (lib/edgeRouting.ts). Inside a
-//   namespace it takes a Rearrange, which discards them. Decision for #39:
+//   the edge is a floating elbow until it is routed again after the drop
+//   (lib/edgeRouting.ts). Decision for #39:
 //   redrawing a detour computed for a node position that no longer exists —
 //   or bending the old polyline to reach the new spot — would show a path
 //   that looks obstacle-aware but isn't. The plain elbow is honest about
@@ -385,9 +383,9 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
 
   if (!sourceNode || !targetNode) return null
 
-  // Prefer the obstacle-aware route from ELK (issue #39) or, between two
-  // namespaces, from our own router (issue #46), but only while it's still
-  // true: see routeIsLive. An edge without one, or whose route isn't ready
+  // Prefer the obstacle-aware route from ELK (issue #39) or, where ELK has
+  // none that fits, from our own router (issue #46), but only while it's
+  // still true: see routeIsLive. An edge without one, or whose route isn't ready
   // yet, falls back to the floating elbow below — obstacle-unaware, but never
   // pretending to be a computed detour.
   const routePoints =

@@ -131,7 +131,7 @@ import { keepDraggedPositions } from './lib/dragRefresh'
 import { keepUnchangedNodes } from './lib/keepUnchanged'
 import { CULL_ABOVE_NODES } from './lib/largeGraph'
 import { layoutLatest } from './lib/layoutLatest'
-import { createEdgeRouting, withRoutes } from './lib/edgeRouting'
+import { createEdgeRouting, mergeRoutes, withRoutes } from './lib/edgeRouting'
 import { routeInWorker } from './lib/edgeRouterWorker'
 import { useAutoAnimation } from './lib/useAutoAnimation'
 import { useKeepCanvasFocus } from './lib/useKeepCanvasFocus'
@@ -454,7 +454,7 @@ function App() {
   const [edgeRouting] = useState(() =>
     createEdgeRouting(routeInWorker, (routes) => {
       const memory = layoutMemoryRef.current
-      layoutMemoryRef.current = { ...memory, routes: new Map([...memory.routes, ...routes]) }
+      layoutMemoryRef.current = { ...memory, routes: mergeRoutes(memory.routes, routes) }
       setState((prev) => (prev.status === 'ready' ? { ...prev, edges: withRoutes(prev.edges, routes) } : prev))
     }),
   )
@@ -705,6 +705,7 @@ function App() {
     setSelectedWorkloadId(null)
     setRevealPending(false)
     setRevealedZoom(DEFAULT_MIN_ZOOM)
+    edgeRouting.reset()
     // Persisted positions are per namespace scope *and* (resolved) band
     // arrangement (see positionScopeKey), so switching arrangement re-lays
     // out (issue #51); loadTopology reads them for whichever scope applies.
@@ -732,13 +733,11 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [activeTab, graphScopeKey, namespaceParam, protocol, source, sourceSettled, bandArrangement, canvasSize, refreshInBackground])
+  }, [activeTab, graphScopeKey, namespaceParam, protocol, source, sourceSettled, bandArrangement, canvasSize, refreshInBackground, edgeRouting])
 
   // After the graph is on screen, so routing never holds it up.
   useEffect(() => {
-    edgeRouting.update(
-      state.status === 'ready' ? { scope: layoutMemoryRef.current.scope, nodes: state.nodes, edges: state.edges } : null,
-    )
+    edgeRouting.update(state.status === 'ready' ? state : null)
   }, [edgeRouting, state])
 
   // Checked only against the graph the URL asked for. Without a source that
@@ -1311,8 +1310,8 @@ function App() {
 
   // Keeps drags smooth (React Flow's own drag interaction needs position
   // changes reflected back into the controlled `nodes` prop as they
-  // happen), but only the final drop position — via onNodeDragStop below —
-  // gets persisted, so a drag-in-progress doesn't hit storage every frame.
+  // happen), but only final positions — a drop, or an arrow key press —
+  // get persisted, so a drag-in-progress doesn't hit storage every frame.
   // syncNamespaceBands keeps bands and workloads together on every change:
   // dragging a band moves its workloads, dragging a workload re-fits its band.
   //
@@ -1327,6 +1326,10 @@ function App() {
     if (selected && selected.type === 'select') selectWorkload(selected.id)
     const layoutChanges = changes.filter((change) => change.type !== 'select')
     if (layoutChanges.length === 0) return
+    const settled = layoutChanges.flatMap((change) =>
+      change.type === 'position' && !change.dragging && change.position ? [{ id: change.id, position: change.position }] : [],
+    )
+    if (settled.length > 0) persistMoved(settled)
     setState((prev) => {
       if (prev.status !== 'ready') return prev
       const nodes = applyNodeChanges(layoutChanges, prev.nodes)
@@ -1334,34 +1337,36 @@ function App() {
     })
   }
 
-  // Persists the dropped position immediately (issue #43): it's merged into
+  // Persists a new position immediately (issue #43): it's merged into
   // the same known-positions map a background refresh reads from, so the
   // very next poll reuses it instead of running that node back through
   // auto-layout.
   // A dropped namespace band persists every workload it carried. `state` may
   // lag the final drag frame by one render, so members are shifted by the
   // band's remaining delta rather than read as-is.
-  function handleNodeDragStop(_event: unknown, _node: Node, draggedNodes: Node[]) {
+  function persistMoved(movedNodes: Pick<Node, 'id' | 'position'>[]) {
+    if (state.status !== 'ready') return
     const positions: NodePositionMap = {}
-    for (const dragged of draggedNodes) {
-      if (dragged.type !== 'namespaceBand') {
-        positions[dragged.id] = dragged.position
+    for (const { id, position } of movedNodes) {
+      const node = state.nodes.find((n) => n.id === id)
+      // A refresh can take it away in the middle of a drag.
+      if (!node) continue
+      if (node.type !== 'namespaceBand') {
+        positions[id] = position
         continue
       }
-      if (state.status !== 'ready') continue
-      const namespace = (dragged.data as NamespaceBandData).namespace
-      const staleBand = state.nodes.find((n) => n.id === dragged.id)
-      const dx = dragged.position.x - (staleBand?.position.x ?? dragged.position.x)
-      const dy = dragged.position.y - (staleBand?.position.y ?? dragged.position.y)
+      const namespace = (node.data as NamespaceBandData).namespace
+      const dx = position.x - node.position.x
+      const dy = position.y - node.position.y
       for (const member of state.nodes) {
         if (member.type !== 'workload' || (member.data as WorkloadNodeData).workload.namespace !== namespace) continue
         positions[member.id] = { x: member.position.x + dx, y: member.position.y + dy }
       }
     }
     const memory = layoutMemoryRef.current
-    const moved = state.status === 'ready' ? carryHiddenMembers(memory.positions, positions, state.graph, state.view) : positions
+    const moved = carryHiddenMembers(memory.positions, positions, state.graph, state.view)
     layoutMemoryRef.current = { ...memory, positions: { ...memory.positions, ...moved } }
-    saveLayoutMemory(namespaceParam, layoutMemoryRef.current)
+    if (memory.scope) saveNodePositions(memory.scope, layoutMemoryRef.current.positions)
   }
 
   // Discards every persisted position for the current scope and re-lays-out
@@ -1406,6 +1411,7 @@ function App() {
       ({ graph }) => layoutTopology(graph, namespaceParam, bandArrangement, canvasSize(), layoutMemoryRef, next),
     ).then(({ input: { fetchedAt }, result: { memory, ...result } }) => {
       if (collapsedRef.current !== next) return
+      edgeRouting.reset()
       layoutMemoryRef.current = memory
       saveLayoutMemory(namespaceParam, memory)
       setState({ status: 'ready', scope, ...result, fetchedAt })
@@ -1658,7 +1664,6 @@ function App() {
                       proOptions={{ hideAttribution: true }}
                       selectNodesOnDrag={false}
                       onNodesChange={handleNodesChange}
-                      onNodeDragStop={handleNodeDragStop}
                       onEdgeClick={handleEdgeClick}
                       onPaneClick={clearSelection}
                       onInit={setFlowInstance}

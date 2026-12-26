@@ -4,7 +4,7 @@ import { flowId, type Flow, type Graph, type Workload } from './topology'
 import type { BandArrangement } from './bandArrangement'
 import { bandShapeKey, placeBands, resolveBandShape, type BandShape, type Size } from './bandPacking'
 import type { NodePositionMap } from './nodePositions'
-import { chooseRoute, type EdgeRoute, type Rect } from './edgeRoute'
+import { chooseRoute, elkRouteOf, type EdgeRoute, type Rect } from './edgeRoute'
 import { elkLayout } from './elkWorker'
 
 export const NODE_WIDTH = 220
@@ -194,19 +194,23 @@ function collectRoutes(layout: ElkNode, offset: { x: number; y: number }, routes
 }
 
 // Picks the one route each edge is drawn with, given every workload's final
-// (reconciled) position. Candidates, in order of preference: the route ELK
-// just computed, then the route this edge was drawn with last time
-// (`knownRoutes`). The second matters because persisted positions (#43)
-// outlive the layout they came from: once a refresh's topology differs (a
-// new flow, a new port badge resizing a box, a protocol or source switch),
+// (reconciled) position. In order of preference:
+// 1. The route from our own router (lib/edgeRouting.ts) it was drawn with
+//    last time, if it fits: a refresh after a drag must not swap that line
+//    for ELK's.
+// 2. The route ELK just computed, if it fits.
+// 3. The route ELK gave it before (`knownRoutes`).
+// The third matters because persisted positions (#43) outlive the layout
+// they came from: once a refresh's topology differs (a new flow, a new port
+// badge resizing a box, a protocol or source switch),
 // ELK's fresh layout no longer matches where the nodes actually are, so its
 // fresh routes stop connecting them — while the previous route, computed
 // back when those positions *were* ELK's, still does. Without it, routing
 // silently degraded to the floating elbow on the first topology change.
-// A candidate also has to stay clear of every other workload box at its
-// final position (chooseRoute). An edge between two namespaces only ever has
-// a known route, from our own router (lib/edgeRouting.ts); without one,
-// FloatingEdge falls back to its own elbow geometry.
+// To fit, a route also has to stay clear of every other workload box at its
+// final position (chooseRoute). The third is kept even if it doesn't:
+// FloatingEdge draws an elbow for as long as that is so, and the route is
+// there when the Workloads are moved back.
 function selectRoutes(
   graph: Graph,
   freshRoutes: Map<string, EdgeRoute>,
@@ -225,10 +229,11 @@ function selectRoutes(
     const source = rects.get(flow.source)
     const target = rects.get(flow.target)
     if (!source || !target) continue
-    const candidates = [freshRoutes.get(id), knownRoutes.get(id)].filter((r): r is EdgeRoute => !!r)
-    if (candidates.length === 0) continue
+    const [fresh, known] = [freshRoutes.get(id), knownRoutes.get(id)]
+    const candidates = [known?.byRouter ? known : undefined, fresh].filter((r): r is EdgeRoute => !!r)
     const chosen = chooseRoute(candidates, source, target, rects)
-    if (chosen) selected.set(id, candidates[chosen.index])
+    const route = chosen ? candidates[chosen.index] : (elkRouteOf(known) ?? fresh)
+    if (route) selected.set(id, route)
   }
   // Edges outside this graph (hidden by the protocol filter, or briefly
   // without traffic) keep their known route for when they come back; it's

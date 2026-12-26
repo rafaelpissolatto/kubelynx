@@ -1,6 +1,7 @@
-// Finds a way around Workload boxes for the edges ELK never sees: it lays out
-// one namespace at a time, so edges between two namespaces have no route
-// (issue #46). Pure, so it runs in a worker as well as in tests.
+// Finds a way around Workload boxes for the edges ELK has no route for (issue
+// #46). It lays out one namespace at a time, so it never sees edges between
+// two, and it can't route around Workloads the user has put somewhere else.
+// Pure, so it runs in a worker as well as in tests.
 //
 // How it works:
 // 1. Lines are drawn along the sides and centres of every box, and in the

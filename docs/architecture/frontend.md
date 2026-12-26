@@ -24,7 +24,7 @@ Overview tab: /api/topology?namespace=all + /api/timeseries  (no extra summary e
 | Feature | Where |
 |---|---|
 | Band layout: vertical, horizontal, or auto-packed to the canvas | `lib/bandArrangement.ts`, `lib/bandPacking.ts`, `lib/layout.ts` |
-| Edge routes around Workloads: from ELK inside a namespace, from our own router between two. An edge without one is a plain elbow. | `lib/edgeRoute.ts`, `lib/edgeRouter.ts`, `lib/edgeRouting.ts` |
+| Edge routes around Workloads: from ELK inside a namespace, from our own router between two and after a drag. An edge without one is a plain elbow. | `lib/edgeRoute.ts`, `lib/edgeRouter.ts`, `lib/edgeRouting.ts` |
 | Dragged node positions, saved per namespace selection and arrangement (**Rearrange** clears them) | `lib/nodePositions.ts`, `lib/dragRefresh.ts` |
 | Collapse a namespace into one node, or **Focus** one namespace | `lib/namespaceCollapse.ts` |
 | Focus mode with caller/dependency depth (1 hop, 2 hops, all) | `lib/focusDepth.ts`, `lib/reachability.ts` |
@@ -34,11 +34,13 @@ Overview tab: /api/topology?namespace=all + /api/timeseries  (no extra summary e
 | Flows table with search and sorting; selecting a flow shows its PromQL | `FlowsTable.tsx`, `FlowDetailPanel.tsx` |
 | Display ▾ options: edge labels, low-traffic cutoff, plaintext highlight. They change how the graph is drawn, never the data. | `lib/displayOptions.ts` |
 
-**Routes between namespaces.** ELK lays out one namespace at a time, so it never sees these edges. The graph is drawn with elbows first, and `lib/edgeRouter.ts` replaces them from a web worker (about a second for 500 edges). No route runs behind a Workload, give or take 2 units at its border. Other namespaces' bands and all headers cost extra, so a route crosses them only when the way around is long. An edge with no clear way stays an elbow.
+**Routes ELK can't give.** ELK lays out one namespace at a time, so it never sees edges between two. It also can't route around Workloads that were dragged. The graph is drawn with elbows first, and `lib/edgeRouter.ts` replaces them from a web worker (about a second for 500 edges). No route runs behind a Workload, give or take 2 units at its border. Other namespaces' bands and all headers cost extra, so a route crosses them only when the way around is long. An edge with no clear way stays an elbow.
 
-`lib/edgeRouting.ts` decides when to route. Every edge between namespaces is routed on a new view and after Rearrange. When a Workload comes, goes or changes size, only edges without a route that still fits are; the others stay as they are. A refresh that only changes rates routes nothing.
+`lib/edgeRouting.ts` decides when to route, with one rule: an edge is routed when it has no route that fits where the Workloads are now. Routes that fit never move, so a drop doesn't reshuffle the graph and a refresh that only changes rates routes nothing. An edge that ELK routed gets that route back as soon as it fits again and its current one doesn't, so moving a Workload away and back restores the lines inside its namespace. An edge with no clear way is tried again only once a Workload moves, comes, goes or changes size, or on Rearrange.
 
-A drag routes nothing either. Dragging a Workload or a whole band turns its edges to other namespaces into elbows, and so does dropping a Workload onto another edge's route. They stay elbows until the Workloads change or the page is reloaded, which keeps the dragged positions. These routes aren't saved, so a reload computes them all again. If the worker fails, the elbows stay and the console says why.
+During a drag nothing is routed: edges whose route no longer fits are elbows. They are routed on drop, or half a second after the last arrow key press. That covers the edges of the dragged Workloads, inside their namespace too, and any others now blocked. A new drop replaces a run still under way.
+
+These routes aren't saved, so a reload computes them again for the saved positions. Rearrange brings back ELK's own, and drops a run still under way. If the worker fails, the elbows stay and the console says why; the next move or Rearrange tries again.
 
 **Overview tab.** Cluster-wide stat tiles and traffic charts, computed from the same `/api/topology` response, plus `/api/timeseries` (`lib/overview.ts`, `TrafficCharts.tsx`).
 

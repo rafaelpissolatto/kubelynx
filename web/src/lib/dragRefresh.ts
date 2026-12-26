@@ -7,7 +7,7 @@ import { syncNamespaceBands, type NamespaceBandData, type WorkloadNodeData } fro
 // progress: a node mid-drag — or, for a band mid-drag, every workload it
 // carries — keeps its on-screen position, and bands are re-fitted or moved
 // the same way a live drag frame does it (syncNamespaceBands). The drop
-// itself is persisted by App's onNodeDragStop, as for any drag.
+// itself is persisted by App's handleNodesChange, as for any drag.
 export function keepDraggedPositions(current: Node[], next: Node[]): Node[] {
   const dragging = current.filter((node) => node.dragging)
   if (dragging.length === 0) return next
