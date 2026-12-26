@@ -37,3 +37,46 @@ describe('App.css chip state selectors', () => {
     }
   })
 })
+
+// WCAG 1.4.3: 4.5:1 for text. --text-disabled is left out: disabled controls
+// are exempt, so it must not be used for anything else.
+describe('App.css text contrast', () => {
+  const tokens = (selector: string) => {
+    const block = css.split(`\n${selector} {`)[1].split('\n}')[0]
+    return Object.fromEntries([...block.matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((m) => [m[1], m[2]]))
+  }
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const c = parseInt(hex.slice(i, i + 2), 16) / 255
+      return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const contrast = (a: string, b: string) => {
+    const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y)
+    return (high + 0.05) / (low + 0.05)
+  }
+  const GROUNDS: Record<string, string[]> = {
+    text: ['bg', 'surface', 'surface-hover', 'surface-selected', 'surface-deep'],
+    'text-muted': ['bg', 'surface', 'surface-hover', 'surface-selected', 'surface-deep'],
+    'text-placeholder': ['surface', 'surface-deep'],
+    accent: ['bg', 'surface', 'surface-hover', 'surface-selected'],
+    'badge-text': ['surface-selected'],
+    danger: ['bg', 'surface'],
+    'edge-error-warning': ['bg', 'surface', 'surface-selected'],
+    'edge-error-critical': ['bg', 'surface', 'surface-selected'],
+  }
+
+  it.each([
+    ['dark', ':root'],
+    ['light', ".app[data-theme='light']"],
+  ])('reaches 4.5:1 in the %s theme', (_, selector) => {
+    const theme = tokens(selector)
+    const failing = Object.entries(GROUNDS).flatMap(([text, grounds]) =>
+      grounds
+        .filter((ground) => !(contrast(theme[text], theme[ground]) >= 4.5))
+        .map((ground) => `${text} on ${ground}`),
+    )
+    expect(failing).toEqual([])
+  })
+})

@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { flowId, type Flow } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { matchesFlowFilter } from '../lib/flowFilter'
@@ -70,7 +70,40 @@ export function FlowsTable({
     () => (selectedId === null ? -1 : sorted.findIndex((flow) => flowId(flow) === selectedId)),
     [sorted, selectedId],
   )
-  const { start, end, rowHeight } = useRowWindow(tbodyRef, sorted.length, selectedId, selectedIndex)
+  const { start, end, rowHeight, showRow } = useRowWindow(tbodyRef, sorted.length, selectedId, selectedIndex)
+
+  // Keyboard: the table is one Tab stop, and arrow keys, Home and End move
+  // between its rows. The stop is the row last focused, else the selected
+  // one, else the first; only a mounted row can hold it.
+  const mounted = sorted.slice(start, end)
+  const [focusedId, setFocusedId] = useState<string | null>(null)
+  const tabStopId = useMemo(() => {
+    const ids = sorted.slice(start, end).map(flowId)
+    return [focusedId, selectedId].find((id) => id !== null && ids.includes(id)) ?? ids[0]
+  }, [sorted, start, end, focusedId, selectedId])
+  const focusPending = useRef(false)
+  useLayoutEffect(() => {
+    if (!focusPending.current) return
+    const button = tbodyRef.current?.querySelector<HTMLElement>('.flows-table__select[tabindex="0"]')
+    if (!button || tabStopId !== focusedId) return
+    focusPending.current = false
+    button.focus()
+  }, [tabStopId, focusedId])
+
+  function handleRowKeyDown(event: KeyboardEvent, index: number) {
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const last = sorted.length - 1
+    const target = { ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: last }[event.key]
+    if (target === undefined) return
+    event.preventDefault()
+    const next = Math.min(last, Math.max(0, target))
+    if (next === index) return
+    focusPending.current = true
+    setFocusedId(flowId(sorted[next]))
+    // A mounted row is scrolled to by focusing it.
+    if (next < start || next >= end) showRow(next)
+  }
+
   const spacer = (rows: number) =>
     rows > 0 && (
       <tr aria-hidden="true">
@@ -150,7 +183,7 @@ export function FlowsTable({
             </thead>
             <tbody ref={tbodyRef}>
               {spacer(start)}
-              {sorted.slice(start, end).map((flow, i) => {
+              {mounted.map((flow, i) => {
                 const id = flowId(flow)
                 const selected = id === selectedId
                 const hidden = hiddenIds?.has(id) ?? false
@@ -169,7 +202,17 @@ export function FlowsTable({
                       className="flows-table__cell flows-table__flow-cell"
                       title={`${flow.source} → ${flow.target}`}
                     >
-                      {flow.source} → {flow.target}
+                      {/* No onClick: its click, from a key or a pointer, reaches the row's. */}
+                      <button
+                        type="button"
+                        className="flows-table__select"
+                        aria-pressed={selected}
+                        tabIndex={id === tabStopId ? 0 : -1}
+                        onFocus={() => setFocusedId(id)}
+                        onKeyDown={(event) => handleRowKeyDown(event, start + i)}
+                      >
+                        {flow.source} → {flow.target}
+                      </button>
                     </td>
                     <td className="flows-table__cell">{flow.port || '—'}</td>
                     <td className="flows-table__cell">{formatRate(flow.rate, flow.metric)}</td>

@@ -43,4 +43,6 @@ Overview tab: /api/topology?namespace=all + /api/timeseries  (no extra summary e
 - **Rates are formatted by `Flow.metric`** (`lib/format.ts`): bytes and requests are never mixed up. Edge thickness and table sorting use the raw rate within one response only, so the two units are never compared.
 - **"Can't observe" is not "zero".** Beyla and TCP flows show mTLS and error columns as *n/a*, never 0 %.
 - **mTLS wording** is "mTLS" / "plaintext", never "secure" / "insecure".
+- **Text meets 4.5:1 contrast** in both themes, checked by `App.css.test.ts`. `--text-disabled` is below that, so it is only for disabled controls.
+- **The flows table is one Tab stop.** Arrow keys, Home and End move between flows, and Enter or Space selects one.
 - **Settings that survive a reload** (theme, positions, display options, focus depth) live in `localStorage`. Every access is wrapped so a blocked storage falls back to defaults.

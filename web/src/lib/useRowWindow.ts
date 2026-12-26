@@ -27,12 +27,13 @@ function scrollParent(element: HTMLElement): HTMLElement {
 // Mounts only the rows of `tbodyRef` near the view of whichever ancestor
 // scrolls. Every row must have the same height. `selectedIndex` (-1 for
 // none) is scrolled into view when `selectedKey` changes to a row out of it.
+// `showRow` does the same for any row, mounting it.
 export function useRowWindow(
   tbodyRef: RefObject<HTMLElement | null>,
   count: number,
   selectedKey: string | null,
   selectedIndex: number,
-): RowWindow & { rowHeight: number } {
+): RowWindow & { rowHeight: number; showRow: (index: number) => void } {
   const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT)
   const [range, setRange] = useState(() => rowWindow(count, DEFAULT_ROW_HEIGHT, 0, DEFAULT_VIEW_HEIGHT))
   const windowed = count > WINDOW_ABOVE_ROWS
@@ -64,21 +65,27 @@ export function useRowWindow(
     }
   }, [update, windowed])
 
-  const shownKey = useRef(selectedKey)
-  useLayoutEffect(() => {
-    if (shownKey.current === selectedKey) return
-    shownKey.current = selectedKey
+  const showRow = useCallback((index: number) => {
     const tbody = tbodyRef.current
-    if (!tbody || selectedIndex < 0) return
+    if (!tbody || index < 0) return
     const scroller = scrollParent(tbody)
-    const rowTop = tbody.getBoundingClientRect().top - scroller.getBoundingClientRect().top + selectedIndex * rowHeight
+    const rowTop = tbody.getBoundingClientRect().top - scroller.getBoundingClientRect().top + index * rowHeight
     if (rowTop >= 0 && rowTop + rowHeight <= scroller.clientHeight) return
     scroller.scrollTop += rowTop - (scroller.clientHeight - rowHeight) / 2
     // Now, not on the scroll event a frame or more later, so the row's
     // surroundings are never seen empty.
     update()
-  }, [tbodyRef, selectedKey, selectedIndex, rowHeight, update])
+  }, [tbodyRef, rowHeight, update])
+
+  const shownKey = useRef(selectedKey)
+  useLayoutEffect(() => {
+    if (shownKey.current === selectedKey) return
+    shownKey.current = selectedKey
+    showRow(selectedIndex)
+  }, [selectedKey, selectedIndex, showRow])
 
   // A new count renders once before update() has run for it.
-  return windowed ? { start: Math.min(range.start, count), end: Math.min(range.end, count), rowHeight } : { start: 0, end: count, rowHeight }
+  return windowed
+    ? { start: Math.min(range.start, count), end: Math.min(range.end, count), rowHeight, showRow }
+    : { start: 0, end: count, rowHeight, showRow }
 }

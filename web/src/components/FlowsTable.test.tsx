@@ -166,6 +166,46 @@ describe('FlowDetailPanel merged edge errors', () => {
   })
 })
 
+describe('FlowsTable keyboard', () => {
+  const flowButton = (target: string) => screen.getByRole('button', { name: new RegExp(`/${target}$`) })
+
+  it('is one Tab stop, and arrow keys, Home and End move between rows', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderTable(istioFlows, 'beyla')
+    await user.click(screen.getByRole('textbox', { name: 'Filter flows' }))
+    await user.tab()
+    expect(flowButton('db')).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(flowButton('db')).toHaveFocus()
+    await user.keyboard('{ArrowDown}{ArrowDown}')
+    expect(flowButton('queue')).toHaveFocus()
+    await user.keyboard('{End}')
+    expect(flowButton('legacy')).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(flowButton('db')).toHaveFocus()
+    await user.tab()
+    expect(document.body).toHaveFocus()
+  })
+
+  it.each(['{Enter}', ' '])('selects the focused flow once with %j', async (key) => {
+    const user = userEvent.setup({ delay: null })
+    const onSelect = vi.fn()
+    render(<FlowsTable flows={istioFlows} selectedId={null} onSelect={onSelect} />)
+    flowButton('cache').focus()
+    await user.keyboard(key)
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(flowId(istioFlows[1]))
+  })
+
+  it('starts at the selected flow, and says it is pressed', async () => {
+    const user = userEvent.setup({ delay: null })
+    render(<FlowsTable flows={istioFlows} selectedId={flowId(istioFlows[2])} onSelect={vi.fn()} />)
+    await user.tab()
+    await user.tab()
+    expect(flowButton('queue')).toHaveFocus()
+    expect(flowButton('queue')).toHaveAttribute('aria-pressed', 'true')
+  })
+})
+
 // jsdom has no layout: this gives the panel a 280px view of 28px rows.
 describe('FlowsTable with many flows', () => {
   const ROW = 28
@@ -251,6 +291,26 @@ describe('FlowsTable with many flows', () => {
     await user.type(screen.getByRole('textbox', { name: 'Filter flows' }), 'svc-0987')
     expect(rows()).toHaveLength(1)
     expect(screen.getByRole('table')).toHaveAttribute('aria-rowcount', '2')
+  })
+
+  it('moves keyboard focus to rows that were not mounted', async () => {
+    const user = userEvent.setup({ delay: null })
+    renderPanel()
+    screen.getByRole('button', { name: /svc-0000/ }).focus()
+    await user.keyboard('{End}')
+    expect(screen.getByRole('button', { name: /svc-0999/ })).toHaveFocus()
+    await user.keyboard('{ArrowUp}')
+    expect(screen.getByRole('button', { name: /svc-0998/ })).toHaveFocus()
+    await user.keyboard('{Home}')
+    expect(screen.getByRole('button', { name: /svc-0000/ })).toHaveFocus()
+  })
+
+  it('keeps a Tab stop when the focused row scrolls away', () => {
+    const { panel } = renderPanel()
+    screen.getByRole('button', { name: /svc-0000/ }).focus()
+    scrollTo(panel, 500)
+    const stops = screen.getAllByRole('button').filter((button) => button.tabIndex === 0)
+    expect(stops).toHaveLength(1)
   })
 
   it('scrolls to a flow selected elsewhere, and leaves a visible one where it is', () => {
