@@ -171,6 +171,11 @@ const PROBLEM_FILTER_TITLES: Record<ProblemKind, string> = {
 const DEFAULT_REFRESH_INTERVAL_MS = 15000
 const nodeTypes = { workload: WorkloadNode, namespaceBand: NamespaceBand }
 const edgeTypes = { floating: FloatingEdge }
+// React Flow's own text offers Delete, which removes no flow here.
+const ariaLabelConfig = {
+  'edge.a11yDescription.default':
+    'Press enter or space to select this flow and show its details, or to deselect it. Press escape to clear the selection.',
+}
 
 // 'unreachable' (a 502 from TopologyHandler: BuildTopology couldn't complete
 // its Prometheus query) and 'invalid' (a 400: the request itself was
@@ -1125,14 +1130,34 @@ function App() {
     setSelectedFlowId(null)
   }, [])
 
-  function handleEdgeClick(_event: unknown, edge: Edge) {
+  // A click on an edge, or Enter/Space on a focused one.
+  function activateEdge(edge: Edge) {
     toggleSelectedFlow(edge.id)
-    // Clicking a flow elsewhere on the graph leaves the workload's panel;
+    // Picking a flow elsewhere on the graph leaves the workload's panel;
     // one of its own flows keeps it open, with the flow detail beneath.
     const workload = renderedSelection.workload
     if (workload && edge.source !== workload && edge.target !== workload) {
       setSelectedWorkloadId(null)
     }
+  }
+
+  function handleEdgeClick(_event: unknown, edge: Edge) {
+    activateEdge(edge)
+  }
+
+  // React Flow reports these keys only as an edge change, which a click sends
+  // too, just before onEdgeClick: listening for it would toggle every click
+  // twice. So they are read here, for its edges and DetouringEdges' alike.
+  function handleEdgeKeyDown(event: React.KeyboardEvent<HTMLElement>): boolean {
+    if (event.key !== 'Enter' && event.key !== ' ') return false
+    if (event.ctrlKey || event.metaKey || event.altKey) return false
+    const id = event.target instanceof Element && event.target.closest('.react-flow__edge')?.getAttribute('data-id')
+    const edge = id && renderedEdges.find((e) => e.id === id)
+    if (!edge) return false
+    event.preventDefault()
+    // A held key would flip the selection, and add to the history, over and over.
+    if (!event.repeat) activateEdge(edge)
+    return true
   }
 
   // Escape peels back one layer per press: the search first, then the
@@ -1373,9 +1398,11 @@ function App() {
   // workload (React Flow moves a focused node with the arrows; Enter/Space
   // select it, #75) or typed into a field are left alone, and `/` and
   // Escape (#77) aren't canvas keys, so they still reach the window handler.
+  // Enter/Space on a focused edge select its flow (#146).
   function handleCanvasKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (!flowInstance || event.defaultPrevented || isTextEntry(event.target)) return
     if (event.target instanceof Element && event.target.closest('.react-flow__node')) return
+    if (handleEdgeKeyDown(event)) return
     const action = canvasKeyAction(event)
     if (!action) return
     event.preventDefault()
@@ -1596,6 +1623,7 @@ function App() {
                       edges={renderedEdges}
                       nodeTypes={nodeTypes}
                       edgeTypes={edgeTypes}
+                      ariaLabelConfig={ariaLabelConfig}
                       fitView
                       onlyRenderVisibleElements={cullOffscreen}
                       minZoom={stackedLayout ? STACKED_MIN_ZOOM : undefined}

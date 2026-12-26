@@ -1,5 +1,5 @@
 import { useMemo, type KeyboardEvent, type MouseEvent } from 'react'
-import { useStore, useStoreApi, ViewportPortal, type Edge, type EdgeProps, type ReactFlowState } from '@xyflow/react'
+import { useStore, ViewportPortal, type Edge, type EdgeProps, type ReactFlowState } from '@xyflow/react'
 import { detouringEdgeIds, drawnBounds, endpointBounds } from '../lib/edgeBounds'
 import type { EdgeRoute, Rect } from '../lib/edgeRoute'
 import { fromWorkloadRects } from '../lib/workloadRects'
@@ -41,15 +41,9 @@ export function DetouringEdges({ edges, onEdgeClick }: DetouringEdgesProps) {
   }, [edges, ids])
 
   const rfId = useStore((s) => s.rfId)
-  const store = useStoreApi()
-  // What React Flow does with these keys on its own edges.
-  function handleKeyDown(event: KeyboardEvent<SVGGElement>, edge: Edge) {
-    const { addSelectedEdges, unselectNodesAndEdges } = store.getState()
-    if (event.key === 'Enter' || event.key === ' ') addSelectedEdges([edge.id])
-    else if (event.key === 'Escape') {
-      event.currentTarget.blur()
-      unselectNodesAndEdges({ edges: [edge] })
-    }
+  // As React Flow does on its own edges. App handles Enter and Space on both.
+  function handleKeyDown(event: KeyboardEvent<SVGGElement>) {
+    if (event.key === 'Escape') event.currentTarget.blur()
   }
 
   if (shown.length === 0) return null
@@ -71,7 +65,7 @@ export function DetouringEdges({ edges, onEdgeClick }: DetouringEdgesProps) {
               aria-label={`Edge from ${edge.source} to ${edge.target}`}
               data-id={edge.id}
               onClick={(event) => onEdgeClick(event, edge)}
-              onKeyDown={(event) => handleKeyDown(event, edge)}
+              onKeyDown={handleKeyDown}
             >
               <FloatingEdge {...(edge as unknown as EdgeProps)} />
             </g>

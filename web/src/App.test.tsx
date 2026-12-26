@@ -809,6 +809,66 @@ describe('App deep links', () => {
   })
 })
 
+describe('App flow selection by keyboard (issue #146)', () => {
+  const flowDetail = () => document.querySelector('.flow-detail')
+  const selectedFlow = () => new URLSearchParams(window.location.search).get('flow')
+
+  async function focusEdge() {
+    const user = await renderLoadedGraph()
+    const edge = await screen.findByLabelText('Edge from default/a to default/b')
+    act(() => edge.focus())
+    return { user, edge, entries: window.history.length }
+  }
+
+  it.each([
+    ['Enter', '{Enter}'],
+    ['Space', ' '],
+  ])('%s on a focused edge selects its flow, then deselects it, one history entry each', async (_name, key) => {
+    const { user, entries } = await focusEdge()
+    await user.keyboard(key)
+    expect(flowDetail()).toHaveTextContent('default/a → default/b')
+    expect(selectedFlow()).toBe('default/a,default/b')
+    expect(window.history.length).toBe(entries + 1)
+
+    await user.keyboard(key)
+    expect(flowDetail()).toHaveTextContent('Select a flow to see')
+    expect(selectedFlow()).toBeNull()
+    expect(window.history.length).toBe(entries + 2)
+  })
+
+  it('selects once while the key is held down', async () => {
+    const { user, entries } = await focusEdge()
+    await user.keyboard('{Enter>5/}')
+    expect(selectedFlow()).toBe('default/a,default/b')
+    expect(window.history.length).toBe(entries + 1)
+  })
+
+  it('leaves chords to the browser', async () => {
+    const { user } = await focusEdge()
+    await user.keyboard('{Control>}{Enter}{/Control}')
+    expect(selectedFlow()).toBeNull()
+  })
+
+  it('Escape clears the selection', async () => {
+    const { user } = await focusEdge()
+    await user.keyboard('{Enter}{Escape}')
+    expect(flowDetail()).toHaveTextContent('Select a flow to see')
+    expect(selectedFlow()).toBeNull()
+  })
+
+  it('still selects with one click', async () => {
+    const { user, edge, entries } = await focusEdge()
+    await user.click(edge)
+    expect(selectedFlow()).toBe('default/a,default/b')
+    expect(window.history.length).toBe(entries + 1)
+  })
+
+  it('announces what the keys do', async () => {
+    const { edge } = await focusEdge()
+    expect(edge).toHaveAccessibleDescription(/^Press enter or space to select this flow .*deselect it\. Press escape to clear/)
+  })
+})
+
 // Issue #126: layout runs in a worker, so other clicks land while it does.
 describe('App layout in flight', () => {
   type Request = { id: number; graph: { id: string; children: { id: string }[] } }
