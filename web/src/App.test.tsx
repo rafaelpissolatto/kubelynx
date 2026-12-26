@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 // Loaded up front: FakeWorker imports it on first use, which is slow enough
 // to time out the first test's wait for a graph.
@@ -10,6 +10,7 @@ import { loadDisplayOptions, saveDisplayOptions, DEFAULT_DISPLAY_OPTIONS } from 
 import { loadFocusDepth, saveFocusDepth } from './lib/focusDepth'
 import { positionScopeKey, saveNodePositions } from './lib/nodePositions'
 import { CULL_ABOVE_NODES } from './lib/largeGraph'
+import { pathVertices } from './lib/edgeRoute'
 import { routeEdges, type RouteRequest } from './lib/edgeRouter'
 import { FakeRouterWorker, FakeWorker } from './test/fakeWorker'
 
@@ -1263,9 +1264,13 @@ describe('App edges between namespaces (issue #46)', () => {
       answer = () => act(async () => this.onmessage?.({ data: routeEdges(request) }))
     })
     topology = () => ok(graphOf(1))
+    // Room to drag in: React Flow pans while the pointer is near the edge.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 800))
   })
   afterEach(() => {
     Object.assign(globalThis, { Worker: OriginalWorker })
+    // After a drop, d3-drag swallows clicks until a timeout of 0 ms.
+    if (vi.isFakeTimers()) vi.advanceTimersByTime(0)
     vi.useRealTimers()
   })
   const refresh = () => act(() => vi.advanceTimersByTimeAsync(REFRESH_MS))
@@ -1344,6 +1349,242 @@ describe('App edges between namespaces (issue #46)', () => {
     expect(pathOf(CROSS)).not.toBe(route)
     await answer!()
     expect(pathOf(CROSS)).toBe(route)
+  })
+
+  const INSIDE = 'shop/web->shop/pay||'
+  const nodeOf = (id: string) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${id}"]`)!
+  const boxAt = (id: string) => nodeOf(id).style.transform
+  // d3-drag listens on the event's view, which jsdom takes no value for.
+  const mouse = (type: 'mouseDown' | 'mouseMove' | 'mouseUp', on: Element | Document, clientY = 0, clientX = 500) => {
+    const event = createEvent[type](on, { clientX, clientY })
+    Object.defineProperty(event, 'view', { value: window })
+    fireEvent(on, event)
+  }
+  // A drag starts once the pointer has moved a little, and counts from there.
+  function drag(id: string, dy: number, dx = 0) {
+    mouse('mouseDown', nodeOf(id), 95)
+    for (const y of [100, 110]) mouse('mouseMove', document, y)
+    mouse('mouseMove', document, 100 + dy, 500 + dx)
+  }
+  const drop = () => mouse('mouseUp', document)
+
+  it('draws elbows during a drag and routes on drop, inside a namespace too', async () => {
+    await openGraph()
+    await answer!()
+    const [cross, inside] = [pathOf(CROSS), pathOf(INSIDE)]
+    const start = boxAt('shop/web')
+    drag('shop/web', 600)
+    expect(boxAt('shop/web')).not.toBe(start)
+    const elbow = pathOf(INSIDE)
+    expect(elbow).not.toBe(inside)
+    // A refresh in the middle of it.
+    await refresh()
+    expect(requests).toHaveLength(1)
+
+    const dragged = boxAt('shop/web')
+    drop()
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[1].edges.map(({ id }) => id)).toEqual([INSIDE])
+    await answer!()
+    const route = pathOf(INSIDE)
+    expect(route).not.toBe(elbow)
+    expect(pathOf(CROSS)).toBe(cross)
+
+    topology = () => ok(graphOf(5000))
+    await refresh()
+    await waitFor(() => expect(screen.getAllByRole('row').at(-1)).toHaveTextContent('4.9 KB/s'))
+    expect(boxAt('shop/web')).toBe(dragged)
+    expect(pathOf(INSIDE)).toBe(route)
+    expect(requests).toHaveLength(2)
+
+    cleanup()
+    render(<App />)
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(boxAt('shop/web')).toBe(dragged)
+    expect(requests[2].edges.map(({ id }) => id).sort()).toEqual([CROSS, INSIDE].sort())
+    await answer!()
+    expect(pathOf(INSIDE)).toBeTruthy()
+
+    const user = userEvent.setup({ delay: null })
+    await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+    await waitFor(() => expect(pathOf(INSIDE)).toBe(inside))
+    await waitFor(() => expect(requests).toHaveLength(4))
+    expect(requests[3].edges.map(({ id }) => id)).toEqual([CROSS])
+  })
+
+  it('routes nothing for a click or a drag that ends where it began', async () => {
+    await openGraph()
+    await answer!()
+    const start = boxAt('shop/web')
+    drag('shop/web', 0)
+    drop()
+    fireEvent.click(nodeOf('shop/web'))
+    await refresh()
+    expect(boxAt('shop/web')).toBe(start)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('routes once arrow keys have moved a Workload, and a refresh keeps it there', async () => {
+    await openGraph()
+    await answer!()
+    fireEvent.click(nodeOf('shop/web'))
+    const start = boxAt('shop/web')
+    for (let press = 0; press < 5; press++) fireEvent.keyDown(nodeOf('shop/web'), { key: 'ArrowDown', shiftKey: true })
+    const moved = boxAt('shop/web')
+    expect(moved).not.toBe(start)
+    expect(requests).toHaveLength(1)
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[1].edges.map(({ id }) => id)).toEqual([INSIDE])
+    await answer!()
+    await refresh()
+    expect(boxAt('shop/web')).toBe(moved)
+    expect(requests).toHaveLength(2)
+  })
+
+  const saved = () => {
+    const key = Object.keys(localStorage).find((name) => name.startsWith('kubelynx.nodePositions.'))!
+    return JSON.parse(localStorage.getItem(key)!) as Record<string, { x: number; y: number }>
+  }
+
+  const zoom = () => Number(/scale\((.+?)\)/.exec(document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform)![1])
+  // The middle and length of each straight piece of an edge.
+  const straights = (id: string) => {
+    const points = pathVertices(pathOf(id)!)
+    return points.slice(1).map((b, i) => {
+      const a = points[i]
+      return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, length: Math.hypot(b.x - a.x, b.y - a.y) }
+    })
+  }
+
+  // The worker can answer after Rearrange has replaced the graph, but before
+  // the effect that tells the routing about it.
+  it('ignores the answer to a drop when it arrives as Rearrange shows its graph', async () => {
+    await openGraph()
+    await answer!()
+    const before = [pathOf(CROSS), pathOf(INSIDE)]
+    // Onto the other edge, whose own Workloads stay where they are: its
+    // detour would still fit after the Rearrange.
+    const at = saved()['shop/web']
+    const [longest] = straights(CROSS).sort((a, b) => b.length - a.length)
+    drag('shop/web', (longest.y - at.y - 31) * zoom(), (longest.x - at.x - 110) * zoom())
+    drop()
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[1].edges.map(({ id }) => id).sort()).toEqual([CROSS, INSIDE].sort())
+    const late = answer!
+    const dropped = saved()['shop/web']
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Rearrange' }))
+      while (saved()['shop/web'].y === dropped.y) await new Promise((resolve) => setTimeout(resolve, 1))
+      await late()
+    })
+    await waitFor(() => expect(requests).toHaveLength(3))
+    expect(pathOf(INSIDE)).toBe(before[1])
+    await answer!()
+    expect([pathOf(CROSS), pathOf(INSIDE)]).toEqual(before)
+    await refresh()
+    expect([pathOf(CROSS), pathOf(INSIDE)]).toEqual(before)
+  })
+
+  it("gives edges ELK's routes back when arrow keys move a Workload away and back", async () => {
+    await openGraph()
+    await answer!()
+    const before = pathOf(INSIDE)
+    fireEvent.click(nodeOf('shop/web'))
+    const press = (key: string) => {
+      for (let i = 0; i < 4; i++) fireEvent.keyDown(nodeOf('shop/web'), { key, shiftKey: true })
+    }
+    press('ArrowDown')
+    await waitFor(() => expect(requests).toHaveLength(2))
+    await answer!()
+    await refresh()
+    expect(pathOf(INSIDE)).not.toBe(before)
+    press('ArrowUp')
+    await waitFor(() => expect(pathOf(INSIDE)).toBe(before))
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    expect(requests).toHaveLength(2)
+  })
+
+  describe('saving positions (issue #43)', () => {
+    const boxes = () =>
+      Object.fromEntries(
+        [...document.querySelectorAll<HTMLElement>('.react-flow__node-workload')].map((box) => [box.dataset.id, box.style.transform]),
+      )
+    // With the drop in the same batch as the last move, before it has rendered.
+    const dragAndDrop = (id: string, dy: number, handle?: string) => {
+      const target = handle ? nodeOf(id).querySelector(handle)! : nodeOf(id)
+      mouse('mouseDown', target, 95)
+      mouse('mouseMove', document, 100)
+      mouse('mouseMove', document, 110)
+      act(() => {
+        mouse('mouseMove', document, 100 + dy)
+        drop()
+      })
+    }
+    async function reload() {
+      const known = requests.length
+      cleanup()
+      render(<App />)
+      await waitFor(() => expect(requests.length).toBeGreaterThan(known))
+    }
+
+    it('writes nothing during a drag, and the position on drop', async () => {
+      await openGraph()
+      const write = vi.spyOn(Storage.prototype, 'setItem')
+      drag('shop/web', 200)
+      mouse('mouseMove', document, 320)
+      expect(write).not.toHaveBeenCalled()
+      drop()
+      expect(write).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      ['Workload', 'shop/web', undefined, ['shop/web']],
+      ['band', 'namespace-band:shop', '.namespace-band__header', ['shop/cart', 'shop/pay', 'shop/web']],
+    ])('keeps a dropped %s where it is on a reload before any refresh', async (_, id, handle, members) => {
+      await openGraph()
+      const start = boxes()
+      dragAndDrop(id, 150, handle)
+      const dropped = boxes()
+      expect(Object.keys(dropped).filter((box) => dropped[box] !== start[box]).sort()).toEqual(members)
+      await reload()
+      expect(boxes()).toEqual(dropped)
+    })
+
+    it("carries a collapsed namespace's hidden Workloads along", async () => {
+      await openGraph()
+      fireEvent.click(screen.getByRole('button', { name: 'Collapse namespace shop' }))
+      await waitFor(() => expect(nodeOf('shop/*')).toBeInTheDocument())
+      const before = saved()
+      dragAndDrop('shop/*', 150)
+      const after = saved()
+      const dy = after['shop/*'].y - before['shop/*'].y
+      expect(dy).toBeGreaterThan(0)
+      for (const id of ['shop/cart', 'shop/pay', 'shop/web']) {
+        expect(after[id].x, id).toBeCloseTo(before[id].x)
+        expect(after[id].y - before[id].y, id).toBeCloseTo(dy)
+      }
+      const dropped = boxes()
+      await reload()
+      expect(boxes()).toEqual(dropped)
+    })
+
+    it.each([
+      ['Workload', 'shop/web', undefined],
+      ['band', 'namespace-band:shop', '.namespace-band__header'],
+    ])('saves nothing for a %s that disappeared during the drag', async (_, id, handle) => {
+      await openGraph()
+      mouse('mouseDown', handle ? nodeOf(id).querySelector(handle)! : nodeOf(id), 95)
+      for (const y of [100, 110, 200]) mouse('mouseMove', document, y)
+      const { nodes, edges } = graphOf(1)
+      const gone = (workload: string) => (handle ? workload.startsWith('shop/') : workload === id)
+      topology = () =>
+        ok({ nodes: nodes.filter((node) => !gone(node.id)), edges: edges.filter((edge) => !gone(edge.source) && !gone(edge.target)) })
+      await refresh()
+      await waitFor(() => expect(nodeOf(id)).not.toBeInTheDocument())
+      const before = { ...localStorage }
+      drop()
+      expect({ ...localStorage }).toEqual(before)
+    })
   })
 
   it('stores no route of its own, so dragged positions keep their room', async () => {

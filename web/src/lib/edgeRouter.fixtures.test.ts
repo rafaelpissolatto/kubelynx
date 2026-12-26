@@ -31,7 +31,7 @@ function crosses(points: Point[], box: Rect): boolean {
 async function routed(graph: Graph, arrangement: 'vertical' | 'horizontal' | 'auto') {
   const { nodes, edges } = finishLayout(await planLayout(graph, arrangement, CANVAS))
   const routes = await new Promise<Map<string, EdgeRoute>>((resolve) => {
-    createEdgeRouting(async (request) => routeEdges(request), resolve).update({ scope: arrangement, nodes, edges })
+    createEdgeRouting(async (request) => routeEdges(request), resolve).update({ nodes, edges })
   })
   const boxes = nodes.filter((node) => node.type === 'workload')
   const namespace = new Map(boxes.map((node) => [node.id, (node.data as WorkloadNodeData).workload.namespace]))

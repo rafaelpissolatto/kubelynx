@@ -55,7 +55,7 @@ async function refresh(before: Graph, after: Graph, leave: (box: Box) => number,
   createEdgeRouting(
     async (request) => (asked.push(...request.edges.map(({ id }) => id)), null),
     () => {},
-  ).update({ scope: 'all', nodes, edges })
+  ).update({ nodes, edges })
   return { kept: edges[0].data!.route === route, asked }
 }
 
@@ -75,6 +75,41 @@ describe('routes from our own router across a refresh (issue #46)', () => {
   it('keeps one whose ends are still on both boxes after one shrank', async () => {
     const result = await refresh(graphOf({ tall: ['data/db'] }), graphOf(), middle, (box) => box.y + 10)
     expect(result).toEqual({ kept: true, asked: [] })
+  })
+
+  // A Workload was dropped on ELK's route and taken off again: both fit now.
+  it("keeps one inside a namespace, though ELK's own fits too", async () => {
+    const inside = { ...flow, target: 'shop/web' }
+    const id = 'shop/cart->shop/web|TCP|5432'
+    const plan = await planLayout(
+      { nodes: ['shop/cart', 'shop/web'].map((id) => ({ id, name: id.slice(5), namespace: 'shop' })), edges: [inside] },
+      'vertical',
+      CANVAS,
+    )
+    const { positions, routes } = finishLayout(plan)
+    const known = Object.fromEntries(positions)
+    const elk = routes.get(id)!
+    const [cart, web] = ['shop/cart', 'shop/web'].map((id) => positions.get(id)!)
+    const above = Math.min(cart.y, web.y) - 40
+    const detour: EdgeRoute = {
+      points: [
+        { x: cart.x + 110, y: cart.y },
+        { x: cart.x + 110, y: above },
+        { x: web.x + 110, y: above },
+        { x: web.x + 110, y: web.y },
+      ],
+      source: cart,
+      target: web,
+      byRouter: true,
+    }
+    const drawn = (route: EdgeRoute) => finishLayout(plan, known, new Map([[id, route]])).edges[0].data!.route
+    expect(drawn(detour)).toBe(detour)
+    // One that no longer fits gives way.
+    expect(drawn({ ...detour, target: { x: 0, y: 900 } })).toEqual(elk)
+    // ELK's is kept for when the Workload is moved back.
+    known['shop/web'] = { x: web.x + 500, y: web.y + 500 }
+    expect(drawn({ ...detour, elk })).toBe(elk)
+    expect(drawn(elk)).toBe(elk)
   })
 
   it('tells an end on a border from one inside or beside the box', () => {
