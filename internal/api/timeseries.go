@@ -10,6 +10,7 @@ import (
 
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
+	"github.com/rafaelpissolatto/kubelynx/internal/access"
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
@@ -34,7 +35,7 @@ const (
 // returning the trailing window's traffic history for the requested source:
 // a total byte rate for Beyla, request rate and p95 latency for Istio. It is
 // additive to /api/topology — the same source selector and the same PromQL
-// window, aggregated cluster-wide (no namespace scoping). source defaults to
+// window, aggregated over every namespace the user may see. source defaults to
 // topology.SourceBeyla and must otherwise be one of topology.ValidSources;
 // range defaults to DefaultTimeseriesRange (15m) and must be between
 // MinTimeseriesRange and MaxTimeseriesRange. step is derived from
@@ -53,7 +54,7 @@ func TimeseriesHandler(prom promv1.API, refreshInterval time.Duration) http.Hand
 			return
 		}
 
-		timeseries, err := topology.BuildTimeseries(r.Context(), prom, source, window, timeseriesStep(refreshInterval))
+		timeseries, err := topology.BuildTimeseries(r.Context(), prom, source, window, timeseriesStep(refreshInterval), access.FromContext(r.Context()).Scope)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "building timeseries", "source", source, "range", window, "error", err)
 			http.Error(w, "failed to query prometheus", http.StatusBadGateway)

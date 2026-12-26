@@ -54,7 +54,7 @@ func TestBuildTimeseries_BeylaReturnsASingleByteSeries(t *testing.T) {
 		"beyla_network_flow_bytes_total": matrixBody(`[[1700000000,"1024"],[1700000015,"2048"]]`),
 	})
 
-	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceBeyla, 15*time.Minute, 15*time.Second)
+	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceBeyla, 15*time.Minute, 15*time.Second, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTimeseries: %v", err)
 	}
@@ -95,7 +95,7 @@ func TestBuildTimeseries_IstioReturnsRequestsAndLatency(t *testing.T) {
 		"istio_request_duration_milliseconds": matrixBody(`[[1700000000,"42"]]`),
 	})
 
-	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceIstio, time.Hour, 60*time.Second)
+	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceIstio, time.Hour, 60*time.Second, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTimeseries: %v", err)
 	}
@@ -139,7 +139,7 @@ func TestBuildTimeseries_SendsTheSourceQueries(t *testing.T) {
 		t.Run(tt.source, func(t *testing.T) {
 			api, queries := newFakeRangeAPI(t, nil)
 
-			if _, err := topology.BuildTimeseries(context.Background(), api, tt.source, 15*time.Minute, 15*time.Second); err != nil {
+			if _, err := topology.BuildTimeseries(context.Background(), api, tt.source, 15*time.Minute, 15*time.Second, topology.FullScope()); err != nil {
 				t.Fatalf("BuildTimeseries: %v", err)
 			}
 			if got := *queries; strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
@@ -154,7 +154,7 @@ func TestBuildTimeseries_DropsNaNPoints(t *testing.T) {
 		"beyla_network_flow_bytes_total": matrixBody(`[[1700000000,"NaN"],[1700000015,"5"],[1700000030,"+Inf"]]`),
 	})
 
-	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceBeyla, 15*time.Minute, 15*time.Second)
+	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceBeyla, 15*time.Minute, 15*time.Second, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTimeseries: %v", err)
 	}
@@ -169,7 +169,7 @@ func TestBuildTimeseries_DropsNaNPoints(t *testing.T) {
 func TestBuildTimeseries_ReturnsAnEmptySeriesForAnEmptyResult(t *testing.T) {
 	api, _ := newFakeRangeAPI(t, nil)
 
-	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceBeyla, 15*time.Minute, 15*time.Second)
+	ts, err := topology.BuildTimeseries(context.Background(), api, topology.SourceBeyla, 15*time.Minute, 15*time.Second, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTimeseries: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestBuildTimeseries_PropagatesPrometheusErrors(t *testing.T) {
 		t.Fatalf("creating prometheus client: %v", err)
 	}
 
-	if _, err := topology.BuildTimeseries(context.Background(), promv1.NewAPI(client), topology.SourceBeyla, 15*time.Minute, 15*time.Second); err == nil {
+	if _, err := topology.BuildTimeseries(context.Background(), promv1.NewAPI(client), topology.SourceBeyla, 15*time.Minute, 15*time.Second, topology.FullScope()); err == nil {
 		t.Fatal("BuildTimeseries error = nil, want an error")
 	}
 }

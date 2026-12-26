@@ -57,7 +57,7 @@ const fullAttributeResult = `{
 func TestBuildTopology_FullAttributeSeries(t *testing.T) {
 	api := newFakeAPI(t, fullAttributeResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -125,7 +125,7 @@ const partialAttributeResult = `{
 func TestBuildTopology_PartialAttributeSeries_DegradesGracefully(t *testing.T) {
 	api := newFakeAPI(t, partialAttributeResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -165,7 +165,7 @@ const emptyResult = `{
 func TestBuildTopology_EmptyResult(t *testing.T) {
 	api := newFakeAPI(t, emptyResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"empty-namespace"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"empty-namespace"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -184,7 +184,7 @@ func TestBuildTopology_PrometheusUnreachable(t *testing.T) {
 	}
 	api := promv1.NewAPI(client)
 
-	_, err = topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	_, err = topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err == nil {
 		t.Fatal("BuildTopology: want error for unreachable Prometheus, got nil")
 	}
@@ -207,7 +207,7 @@ func TestBuildTopology_AllNamespaces_OmitsNamespaceFilter(t *testing.T) {
 	}
 	api := promv1.NewAPI(client)
 
-	if _, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla); err != nil {
+	if _, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
 
@@ -219,7 +219,7 @@ func TestBuildTopology_AllNamespaces_OmitsNamespaceFilter(t *testing.T) {
 func TestBuildTopology_AllNamespaces_ReturnsWorkloadsAcrossNamespaces(t *testing.T) {
 	api := newFakeAPI(t, fullAttributeResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -245,7 +245,7 @@ func TestBuildTopology_MultipleNamespaces_MatchesAny(t *testing.T) {
 	}
 	api := promv1.NewAPI(client)
 
-	if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-frontend", "demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla); err != nil {
+	if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-frontend", "demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
 
@@ -260,7 +260,7 @@ func TestBuildTopology_MultipleNamespaces_MatchesAny(t *testing.T) {
 func TestBuildTopology_MultipleNamespaces_ReturnsWorkloadsFromEither(t *testing.T) {
 	api := newFakeAPI(t, fullAttributeResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-frontend", "demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-frontend", "demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -286,7 +286,7 @@ func TestBuildTopology_NamespaceWithRegexMetacharacters_IsEscaped(t *testing.T) 
 	}
 	api := promv1.NewAPI(client)
 
-	if _, err := topology.BuildTopology(context.Background(), api, []string{"weird.ns", "another+ns"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla); err != nil {
+	if _, err := topology.BuildTopology(context.Background(), api, []string{"weird.ns", "another+ns"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
 
@@ -316,7 +316,7 @@ func TestBuildTopology_ExcludesResponseDirection(t *testing.T) {
 	}
 	api := promv1.NewAPI(client)
 
-	if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla); err != nil {
+	if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
 
@@ -356,7 +356,7 @@ func TestBuildTopology_Istio_ProtocolFilter_ScopesQuery(t *testing.T) {
 			}
 			api := promv1.NewAPI(client)
 
-			if _, err := topology.BuildTopology(context.Background(), api, []string{"mesh-backend"}, tt.protocol, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio); err != nil {
+			if _, err := topology.BuildTopology(context.Background(), api, []string{"mesh-backend"}, tt.protocol, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope()); err != nil {
 				t.Fatalf("BuildTopology: %v", err)
 			}
 
@@ -394,7 +394,7 @@ func TestBuildTopology_Istio_AllNamespaces_OmitsNamespaceFilter(t *testing.T) {
 	}
 	api := promv1.NewAPI(client)
 
-	if _, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio); err != nil {
+	if _, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
 
@@ -435,7 +435,7 @@ func TestBuildTopology_ProtocolFilter_ScopesQuery(t *testing.T) {
 			}
 			api := promv1.NewAPI(client)
 
-			if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, tt.protocol, classes, topology.DefaultPortCardinality(), topology.SourceBeyla); err != nil {
+			if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, tt.protocol, classes, topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 				t.Fatalf("BuildTopology: %v", err)
 			}
 
@@ -493,7 +493,7 @@ const duplicateCaptureResult = `{
 func TestBuildTopology_AggregatesDuplicateCapturePoints(t *testing.T) {
 	api := newFakeAPI(t, duplicateCaptureResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -519,7 +519,7 @@ func TestBuildTopology_AggregatesDuplicateCapturePoints(t *testing.T) {
 func TestBuildTopology_PrometheusErrors(t *testing.T) {
 	api := newFakeAPI(t, `{"status":"error","errorType":"internal","error":"boom"}`, http.StatusInternalServerError)
 
-	_, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	_, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err == nil {
 		t.Fatal("BuildTopology: want error for erroring Prometheus, got nil")
 	}
@@ -590,7 +590,7 @@ const portCardinalityResult = `{
 func TestBuildTopology_TCPAllowedPort_KeepsIndividualEdge(t *testing.T) {
 	api := newFakeAPI(t, portCardinalityResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -604,7 +604,7 @@ func TestBuildTopology_TCPAllowedPort_KeepsIndividualEdge(t *testing.T) {
 func TestBuildTopology_TCPDisallowedPorts_AggregateIntoMultiple(t *testing.T) {
 	api := newFakeAPI(t, portCardinalityResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -627,7 +627,7 @@ func TestBuildTopology_TCPDisallowedPorts_AggregateIntoMultiple(t *testing.T) {
 func TestBuildTopology_UDPDNSPort_KeepsIndividualEdge(t *testing.T) {
 	api := newFakeAPI(t, portCardinalityResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -641,7 +641,7 @@ func TestBuildTopology_UDPDNSPort_KeepsIndividualEdge(t *testing.T) {
 func TestBuildTopology_UDPNonDNSPorts_AggregateIntoMultiple(t *testing.T) {
 	api := newFakeAPI(t, portCardinalityResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -662,7 +662,7 @@ func TestBuildTopology_CustomTCPAllowlist_ChangesWhatStaysIndividual(t *testing.
 	api := newFakeAPI(t, portCardinalityResult, http.StatusOK)
 
 	narrowAllowlist := topology.PortCardinality{AllowedTCPPorts: []string{"54001"}}
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), narrowAllowlist, topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), narrowAllowlist, topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -727,7 +727,7 @@ const istioHTTPResult = `{
 func TestBuildTopology_Istio_HTTPFlow(t *testing.T) {
 	api := newFakeAPI(t, istioHTTPResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -798,7 +798,7 @@ const istioGRPCResult = `{
 func TestBuildTopology_Istio_GRPCFlow(t *testing.T) {
 	api := newFakeAPI(t, istioGRPCResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -847,7 +847,7 @@ const istioTCPResult = `{
 func TestBuildTopology_Istio_TCPFlow(t *testing.T) {
 	api := newFakeAPI(t, istioTCPResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -896,7 +896,7 @@ const istioUnresolvedIdentityResult = `{
 func TestBuildTopology_Istio_UnresolvedDestination_DropsSample(t *testing.T) {
 	api := newFakeAPI(t, istioUnresolvedIdentityResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -912,7 +912,7 @@ func TestBuildTopology_Istio_UnresolvedDestination_DropsSample(t *testing.T) {
 func TestBuildTopology_Istio_EmptyResult(t *testing.T) {
 	api := newFakeAPI(t, emptyResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"mesh-frontend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"mesh-frontend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}

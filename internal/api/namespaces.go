@@ -7,6 +7,7 @@ import (
 
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
+	"github.com/rafaelpissolatto/kubelynx/internal/access"
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
@@ -20,10 +21,11 @@ type namespacesResponse struct {
 
 // NamespacesHandler serves GET /api/namespaces, returning the sorted set of
 // namespaces observed in Beyla's or Istio's metrics, plus the "all
-// namespaces" sentinel value /api/topology accepts.
+// namespaces" sentinel value /api/topology accepts. A limited user gets only
+// their own.
 func NamespacesHandler(prom promv1.API) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		namespaces, err := topology.ListNamespaces(r.Context(), prom)
+		namespaces, err := topology.ListNamespaces(r.Context(), prom, access.FromContext(r.Context()).Scope)
 		if err != nil {
 			slog.ErrorContext(r.Context(), "listing namespaces", "error", err)
 			http.Error(w, "failed to query prometheus", http.StatusBadGateway)

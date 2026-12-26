@@ -86,7 +86,7 @@ func TestListNamespaces(t *testing.T) {
 		{"neither", nil, []string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := topology.ListNamespaces(context.Background(), newFakeLabelValuesAPI(t, tc.values))
+			got, err := topology.ListNamespaces(context.Background(), newFakeLabelValuesAPI(t, tc.values), topology.FullScope())
 			if err != nil {
 				t.Fatalf("ListNamespaces: %v", err)
 			}
@@ -121,7 +121,7 @@ func TestListNamespaces_BoundsIstioLookback(t *testing.T) {
 			t.Errorf("%s: start is %v ago, want 15m", query, age)
 		}
 	})
-	if _, err := topology.ListNamespaces(context.Background(), api); err != nil {
+	if _, err := topology.ListNamespaces(context.Background(), api, topology.FullScope()); err != nil {
 		t.Fatalf("ListNamespaces: %v", err)
 	}
 	if bounded.Load() == 0 {
@@ -152,7 +152,7 @@ func TestListNamespaces_OneLookupFailing(t *testing.T) {
 				<-r.Context().Done()
 			})
 			start := time.Now()
-			_, err := topology.ListNamespaces(context.Background(), api)
+			_, err := topology.ListNamespaces(context.Background(), api, topology.FullScope())
 			if err == nil || !strings.Contains(err.Error(), "server error: 500") {
 				t.Errorf("err = %v, want the failing lookup's", err)
 			}
@@ -174,7 +174,7 @@ func TestListNamespaces_HangingLookupTimesOut(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	got, err := topology.ListNamespaces(ctx, api)
+	got, err := topology.ListNamespaces(ctx, api, topology.FullScope())
 	if !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		t.Errorf("ListNamespaces = %v, %v; want its own timeout", got, err)
 	}
@@ -197,7 +197,7 @@ func TestListNamespaces_RunsLookupsTogether(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := topology.ListNamespaces(ctx, api); err != nil {
+	if _, err := topology.ListNamespaces(ctx, api, topology.FullScope()); err != nil {
 		t.Errorf("ListNamespaces: %v", err)
 	}
 }
@@ -209,7 +209,7 @@ func TestListNamespaces_PrometheusUnreachable(t *testing.T) {
 	}
 	api := promv1.NewAPI(client)
 
-	_, err = topology.ListNamespaces(context.Background(), api)
+	_, err = topology.ListNamespaces(context.Background(), api, topology.FullScope())
 	if err == nil {
 		t.Fatal("ListNamespaces: want error for unreachable Prometheus, got nil")
 	}

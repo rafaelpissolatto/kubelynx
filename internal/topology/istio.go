@@ -75,6 +75,9 @@ const (
 	// an HTTP/gRPC (MetricRequests) one once both are unioned into a single
 	// query result.
 	istioProtocolTCP = "tcp"
+
+	// istioUnknown is Istio's placeholder for an endpoint it couldn't resolve.
+	istioUnknown = "unknown"
 )
 
 // istioSource is the querySource implementation for SourceIstio.
@@ -100,38 +103,39 @@ func (istioSource) resolveServices(ctx context.Context, api promv1.API, services
 // families via "or". classes is accepted for querySource symmetry with
 // beylaSource but unused — Istio's request_protocol label makes Beyla's
 // port-based ProtocolClasses heuristic unnecessary.
-func (istioSource) buildQuery(namespaces []string, protocol string, _ ProtocolClasses) string {
+func (istioSource) buildQuery(filter namespaceFilter, protocol string, _ ProtocolClasses) string {
 	switch protocol {
 	case ProtocolHTTP:
-		return istioRequestsQuery(namespaces, "http")
+		return istioRequestsQuery(istioRequestsMetric, filter, "http")
 	case ProtocolGRPC:
-		return istioRequestsQuery(namespaces, "grpc")
+		return istioRequestsQuery(istioRequestsMetric, filter, "grpc")
 	case ProtocolTCP:
-		return istioTCPQuery(namespaces)
+		return istioTCPQuery(filter)
 	default: // ProtocolAll
-		return istioRequestsQuery(namespaces, "") + " or " + istioTCPQuery(namespaces)
+		return istioRequestsQuery(istioRequestsMetric, filter, "") + " or " + istioTCPQuery(filter)
 	}
 }
 
-// istioRequestsQuery renders the rate() query over istio_requests_total,
-// scoped to namespaces (src-or-dst match, matching buildTopologyQuery's
-// namespace-matching convention) and optionally to one request_protocol
-// value ("" applies no request_protocol scoping, for ProtocolAll).
-func istioRequestsQuery(namespaces []string, requestProtocol string) string {
+// istioRequestsQuery renders the rate() query over istio_requests_total, or
+// another request metric with its labels, scoped to filter (src-or-dst match,
+// matching buildTopologyQuery's namespace-matching convention) and optionally
+// to one request_protocol value ("" applies no request_protocol scoping, for
+// ProtocolAll).
+func istioRequestsQuery(metricName string, filter namespaceFilter, requestProtocol string) string {
 	var extra string
 	if requestProtocol != "" {
 		extra = fmt.Sprintf(`%s=%q`, istioProtocolLabel, requestProtocol)
 	}
-	query := istioMetricQuery(istioRequestsMetric, namespaces, extra)
-	if IsAllNamespaces(namespaces) {
+	query := istioMetricQuery(metricName, filter, extra)
+	if filter.everything {
 		return query
 	}
 	// A request the waypoint rejected before picking a backend pod has
 	// destination_workload_namespace "unknown", so only its Service's
 	// namespace can match the filter (issue #130).
 	return query + fmt.Sprintf(
-		` or rate(%s{%s=~"|unknown",%s=~%q,%s}[%s])`,
-		istioRequestsMetric, istioDstWorkloadLabel, istioDstServiceNSLabel, namespaceRegexPattern(namespaces), commaSuffixed(extra), window,
+		` or rate(%s{%s=~"|unknown",%s,%s}[%s])`,
+		metricName, istioDstWorkloadLabel, istioNamespaceMatcher(istioDstServiceNSLabel, filter), commaSuffixed(extra), window,
 	)
 }
 
@@ -140,26 +144,34 @@ func istioRequestsQuery(namespaces []string, requestProtocol string) string {
 // Both metrics carry identical labels per connection (verified against the
 // lab cluster), so the "+" vector-matches each sent series to its received
 // counterpart.
-func istioTCPQuery(namespaces []string) string {
-	sent := istioMetricQuery(istioTCPSentMetric, namespaces, "")
-	received := istioMetricQuery(istioTCPReceivedMetric, namespaces, "")
+func istioTCPQuery(filter namespaceFilter) string {
+	sent := istioMetricQuery(istioTCPSentMetric, filter, "")
+	received := istioMetricQuery(istioTCPReceivedMetric, filter, "")
 	return fmt.Sprintf("(%s) + (%s)", sent, received)
 }
 
-// istioMetricQuery renders `rate(metric{...}[1m])`, scoped to namespaces
+// istioNamespaceMatcher renders the matcher(s) that hold label to filter.
+func istioNamespaceMatcher(label string, filter namespaceFilter) string {
+	matcher := fmt.Sprintf(`%s=~%q`, label, filter.pattern)
+	if filter.skipUnknown {
+		matcher += fmt.Sprintf(`,%s!=%q`, label, istioUnknown)
+	}
+	return matcher
+}
+
+// istioMetricQuery renders `rate(metric{...}[1m])`, scoped to filter
 // (an "or" of source- and destination-namespace matches, omitted entirely
-// for AllNamespaces) plus extraMatcher (a bare "label=value" fragment, or
-// "" for none).
-func istioMetricQuery(metricName string, namespaces []string, extraMatcher string) string {
-	if IsAllNamespaces(namespaces) {
+// for a filter that matches everything) plus extraMatcher (a bare
+// "label=value" fragment, or "" for none).
+func istioMetricQuery(metricName string, filter namespaceFilter, extraMatcher string) string {
+	if filter.everything {
 		return fmt.Sprintf(`rate(%s{%s}[%s])`, metricName, extraMatcher, window)
 	}
-	pattern := namespaceRegexPattern(namespaces)
 	extra := commaSuffixed(extraMatcher)
 	return fmt.Sprintf(
-		`rate(%s{%s=~%q,%s}[%s]) or rate(%s{%s=~%q,%s}[%s])`,
-		metricName, istioSrcNSLabel, pattern, extra, window,
-		metricName, istioDstNSLabel, pattern, extra, window,
+		`rate(%s{%s,%s}[%s]) or rate(%s{%s,%s}[%s])`,
+		metricName, istioNamespaceMatcher(istioSrcNSLabel, filter), extra, window,
+		metricName, istioNamespaceMatcher(istioDstNSLabel, filter), extra, window,
 	)
 }
 
@@ -266,7 +278,7 @@ func isKubernetesServiceName(v string) bool {
 // isResolvedIstioIdentity reports whether v is a usable workload/namespace
 // identity value — neither missing nor Istio's literal "unknown" sentinel.
 func isResolvedIstioIdentity(v string) bool {
-	return v != "" && v != "unknown"
+	return v != "" && v != istioUnknown
 }
 
 // edgeQuery renders the drill-down PromQL for one aggregated Istio edge.

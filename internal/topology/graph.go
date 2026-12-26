@@ -21,6 +21,9 @@ type Workload struct {
 	Name      string `json:"name"`
 	Namespace string `json:"namespace"`
 	OwnerKind string `json:"ownerKind,omitempty"`
+	// Masked marks the "Other namespaces" node, the one node that isn't a
+	// Workload (ADR 0007).
+	Masked bool `json:"masked,omitempty"`
 }
 
 // MetricBytes and MetricRequests are the values Flow.Metric takes: which
@@ -48,7 +51,9 @@ type Flow struct {
 	// scaling and labels off Metric rather than assuming bytes.
 	Rate   float64 `json:"rate"`
 	Metric string  `json:"metric"`
-	Query  string  `json:"query"`
+	// Query is empty for a Flow with a masked end: its PromQL would name the
+	// hidden Workload.
+	Query string `json:"query,omitempty"`
 	// Security is the edge's mTLS status, derived from Istio's
 	// connection_security_policy label (see edgeSecurity and ADR 0002's
 	// "per-Flow mTLS status" amendment): one of SecurityMutualTLS,

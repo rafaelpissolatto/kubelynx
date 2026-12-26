@@ -27,7 +27,7 @@ const timeseriesMatrixBody = `{
 }`
 
 func TestTimeseriesHandler_ReturnsBeylaBytesByDefault(t *testing.T) {
-	req := httptest.NewRequest("GET", "/api/timeseries", nil)
+	req := unlimitedRequest("GET", "/api/timeseries", nil)
 	rec := httptest.NewRecorder()
 
 	api.TimeseriesHandler(fakePromAPI(t, timeseriesMatrixBody), 15*time.Second)(rec, req)
@@ -61,7 +61,7 @@ func TestTimeseriesHandler_ReturnsBeylaBytesByDefault(t *testing.T) {
 }
 
 func TestTimeseriesHandler_IstioReturnsRequestsAndLatency(t *testing.T) {
-	req := httptest.NewRequest("GET", "/api/timeseries?source=istio&range=1h", nil)
+	req := unlimitedRequest("GET", "/api/timeseries?source=istio&range=1h", nil)
 	rec := httptest.NewRecorder()
 
 	api.TimeseriesHandler(fakePromAPI(t, timeseriesMatrixBody), 60*time.Second)(rec, req)
@@ -102,7 +102,7 @@ func TestTimeseriesHandler_ClampsStepToTheRefreshInterval(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/api/timeseries", nil)
+			req := unlimitedRequest("GET", "/api/timeseries", nil)
 			rec := httptest.NewRecorder()
 			api.TimeseriesHandler(fakePromAPI(t, timeseriesMatrixBody), tt.refresh)(rec, req)
 			if rec.Code != http.StatusOK {
@@ -120,7 +120,7 @@ func TestTimeseriesHandler_ClampsStepToTheRefreshInterval(t *testing.T) {
 }
 
 func TestTimeseriesHandler_RejectsInvalidSource(t *testing.T) {
-	req := httptest.NewRequest("GET", "/api/timeseries?source=otel", nil)
+	req := unlimitedRequest("GET", "/api/timeseries?source=otel", nil)
 	rec := httptest.NewRecorder()
 
 	api.TimeseriesHandler(fakePromAPI(t, timeseriesMatrixBody), 15*time.Second)(rec, req)
@@ -144,7 +144,7 @@ func TestTimeseriesHandler_RejectsInvalidOrOutOfBoundsRange(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			req := httptest.NewRequest("GET", "/api/timeseries?range="+tt.duration, nil)
+			req := unlimitedRequest("GET", "/api/timeseries?range="+tt.duration, nil)
 			rec := httptest.NewRecorder()
 			api.TimeseriesHandler(fakePromAPI(t, timeseriesMatrixBody), 15*time.Second)(rec, req)
 			if rec.Code != http.StatusBadRequest {
@@ -169,7 +169,7 @@ func TestTimeseriesHandler_Returns502OnPrometheusFailure(t *testing.T) {
 		t.Fatalf("creating prometheus client: %v", err)
 	}
 
-	req := httptest.NewRequest("GET", "/api/timeseries", nil)
+	req := unlimitedRequest("GET", "/api/timeseries", nil)
 	rec := httptest.NewRecorder()
 	api.TimeseriesHandler(promv1.NewAPI(client), 15*time.Second)(rec, req)
 

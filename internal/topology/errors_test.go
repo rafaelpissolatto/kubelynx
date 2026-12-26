@@ -162,7 +162,7 @@ func TestBuildTopology_Istio_TCPOmitsOutcomes(t *testing.T) {
 func TestBuildTopology_Beyla_OmitsOutcomes(t *testing.T) {
 	api := newFakeAPI(t, fullAttributeResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -175,7 +175,7 @@ func TestBuildTopology_Beyla_OmitsOutcomes(t *testing.T) {
 func singleIstioEdge(t *testing.T, samples []istioOutcomeSample) topology.Flow {
 	t.Helper()
 	api := newFakeAPI(t, istioOutcomeResult(t, samples), http.StatusOK)
-	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}

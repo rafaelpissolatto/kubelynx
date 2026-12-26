@@ -30,7 +30,7 @@ func TestNamespacesHandler_ReturnsSortedNamespaces(t *testing.T) {
 	}
 	prom := promv1.NewAPI(client)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/namespaces", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/namespaces", nil)
 	rec := httptest.NewRecorder()
 
 	api.NamespacesHandler(prom)(rec, req)
@@ -79,7 +79,7 @@ func TestNamespacesHandler_PrometheusError(t *testing.T) {
 	}
 	prom := promv1.NewAPI(client)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/namespaces", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/namespaces", nil)
 	rec := httptest.NewRecorder()
 
 	api.NamespacesHandler(prom)(rec, req)
@@ -108,7 +108,7 @@ func TestNamespacesHandler_OneSourceFailing(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	api.NamespacesHandler(promv1.NewAPI(client))(rec, httptest.NewRequest(http.MethodGet, "/api/namespaces", nil))
+	api.NamespacesHandler(promv1.NewAPI(client))(rec, unlimitedRequest(http.MethodGet, "/api/namespaces", nil))
 
 	if rec.Code != http.StatusBadGateway {
 		t.Errorf("status = %d, want 502; body: %s", rec.Code, rec.Body.String())

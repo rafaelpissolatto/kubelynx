@@ -53,7 +53,7 @@ func TestTopologyHandler_ReturnsGraphJSON(t *testing.T) {
 	  }
 	}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -109,7 +109,7 @@ func TestTopologyHandler_Istio_IncludesSecurity(t *testing.T) {
 	  }
 	}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=mesh-backend&source=istio", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=mesh-backend&source=istio", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -141,7 +141,7 @@ func TestTopologyHandler_Istio_IncludesSecurity(t *testing.T) {
 func TestTopologyHandler_DefaultsNamespace(t *testing.T) {
 	prom := fakePromAPI(t, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -154,7 +154,7 @@ func TestTopologyHandler_DefaultsNamespace(t *testing.T) {
 func TestTopologyHandler_MultipleNamespaces(t *testing.T) {
 	prom := fakePromAPI(t, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-frontend,demo-backend", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-frontend,demo-backend", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -173,7 +173,7 @@ func TestTopologyHandler_ManyNamespaces_Accepted(t *testing.T) {
 	for i := range namespaces {
 		namespaces[i] = fmt.Sprintf("ns-%d", i)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace="+strings.Join(namespaces, ","), nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace="+strings.Join(namespaces, ","), nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -186,7 +186,7 @@ func TestTopologyHandler_ManyNamespaces_Accepted(t *testing.T) {
 func TestTopologyHandler_AllNamespaces_Accepted(t *testing.T) {
 	prom := fakePromAPI(t, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace="+topology.AllNamespaces, nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace="+topology.AllNamespaces, nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -213,7 +213,7 @@ func TestTopologyHandler_ProtocolFilter_PassedThroughToQuery(t *testing.T) {
 	}
 	prom := promv1.NewAPI(client)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-backend&protocol=http", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-backend&protocol=http", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -229,7 +229,7 @@ func TestTopologyHandler_ProtocolFilter_PassedThroughToQuery(t *testing.T) {
 func TestTopologyHandler_InvalidProtocol_Returns400(t *testing.T) {
 	prom := fakePromAPI(t, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-backend&protocol=udp", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-backend&protocol=udp", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -256,7 +256,7 @@ func TestTopologyHandler_DefaultsProtocolToAll(t *testing.T) {
 	}
 	prom := promv1.NewAPI(client)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -286,7 +286,7 @@ func TestTopologyHandler_SourceFilter_PassedThroughToQuery(t *testing.T) {
 	}
 	prom := promv1.NewAPI(client)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=mesh-backend&source=istio", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=mesh-backend&source=istio", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -302,7 +302,7 @@ func TestTopologyHandler_SourceFilter_PassedThroughToQuery(t *testing.T) {
 func TestTopologyHandler_InvalidSource_Returns400(t *testing.T) {
 	prom := fakePromAPI(t, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-backend&source=prometheus", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-backend&source=prometheus", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -329,7 +329,7 @@ func TestTopologyHandler_DefaultsSourceToBeyla(t *testing.T) {
 	}
 	prom := promv1.NewAPI(client)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)
@@ -354,7 +354,7 @@ func TestTopologyHandler_PrometheusError(t *testing.T) {
 	}
 	prom := promv1.NewAPI(client)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
+	req := unlimitedRequest(http.MethodGet, "/api/topology?namespace=demo-backend", nil)
 	rec := httptest.NewRecorder()
 
 	api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality())(rec, req)

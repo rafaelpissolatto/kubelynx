@@ -442,7 +442,7 @@ func TestBuildTopology_Istio_NamespaceFilter_FetchesRequestsRejectedIntoIt(t *te
 		t.Run(tt.name, func(t *testing.T) {
 			api, fake := newFallbackAPI(t, fallbackResponses{flow: vectorResult()})
 
-			if _, err := topology.BuildTopology(context.Background(), api, tt.namespaces, tt.protocol, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio); err != nil {
+			if _, err := topology.BuildTopology(context.Background(), api, tt.namespaces, tt.protocol, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope()); err != nil {
 				t.Fatalf("BuildTopology: %v", err)
 			}
 
