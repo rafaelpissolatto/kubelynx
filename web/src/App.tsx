@@ -1430,12 +1430,13 @@ function App() {
   // Keyboard navigation on the focused canvas (issue #81, replacing the
   // on-canvas pan arrows): arrows pan, + / - zoom, 0 fits. Keys aimed at a
   // workload (React Flow moves a focused node with the arrows; Enter/Space
-  // select it, #75) or typed into a field are left alone, and `/` and
-  // Escape (#77) aren't canvas keys, so they still reach the window handler.
+  // select it, #75) or a band's buttons, or typed into a field, are left
+  // alone, and `/` and Escape (#77) aren't canvas keys, so they still reach
+  // the window handler.
   // Enter/Space on a focused edge select its flow (#146).
   function handleCanvasKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (!flowInstance || event.defaultPrevented || isTextEntry(event.target)) return
-    if (event.target instanceof Element && event.target.closest('.react-flow__node')) return
+    if (event.target instanceof Element && event.target.closest('.react-flow__node, .namespace-band__actions')) return
     if (handleEdgeKeyDown(event)) return
     const action = canvasKeyAction(event)
     if (!action) return

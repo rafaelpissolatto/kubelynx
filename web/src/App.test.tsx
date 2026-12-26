@@ -1327,6 +1327,18 @@ describe('App edges between namespaces (issue #46)', () => {
     expect(pathOf(CROSS)).toBe(route)
   })
 
+  // jsdom has no layout, so this checks the layering that lets a band's
+  // buttons win over an edge's click area (issue #147).
+  it("draws a band's buttons in the layer above the edges, and leaves their keys alone", async () => {
+    await openGraph()
+    const button = screen.getByRole('button', { name: 'Focus namespace shop' })
+    expect(button.closest('.react-flow__edgelabel-renderer')).not.toBeNull()
+    const viewport = document.querySelector<HTMLElement>('.react-flow__viewport')!
+    const before = viewport.style.transform
+    expect(fireEvent.keyDown(button, { key: 'ArrowRight' })).toBe(true)
+    expect(viewport.style.transform).toBe(before)
+  })
+
   it('routes again after a Rearrange, a collapse and a reload', async () => {
     await openGraph()
     await answer!()

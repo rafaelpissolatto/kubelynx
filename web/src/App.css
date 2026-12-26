@@ -1998,9 +1998,9 @@ details[open] > .security-legend__summary {
   visibility: hidden;
 }
 
-.namespace-band__header {
+.namespace-band__header,
+.namespace-band__overlay {
   position: absolute;
-  inset: 0 0 auto 0;
   height: 32px;
   /* Name on the left, collapse/focus (issue #78) on the right; the name
      gives way first. */
@@ -2010,9 +2010,30 @@ details[open] > .security-legend__summary {
   gap: 8px;
   padding: 8px 8px 0 12px;
   box-sizing: border-box;
+}
+
+.namespace-band__header {
+  inset: 0 0 auto 0;
   border-radius: 10px 10px 0 0;
   pointer-events: all;
   cursor: grab;
+}
+
+/* The buttons' layer above the edges (NamespaceBand, issue #147). A
+   selected flow's edge is raised to z-index 1, so this matches it. */
+.namespace-band__overlay {
+  top: 0;
+  left: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.namespace-band__label--spacer {
+  visibility: hidden;
+}
+
+.namespace-band__label--spacer::before {
+  content: attr(data-label);
 }
 
 .namespace-band__header:hover {
@@ -2063,6 +2084,10 @@ details[open] > .security-legend__summary {
   border-radius: 4px;
   padding: 0 6px;
   cursor: pointer;
+}
+
+.namespace-band__action {
+  pointer-events: all;
 }
 
 .namespace-band__action:hover,
