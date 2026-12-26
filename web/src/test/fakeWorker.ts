@@ -1,3 +1,5 @@
+import { routeEdges, type RouteRequest } from '../lib/edgeRouter'
+
 // jsdom has no Web Workers. elkjs's worker script, loaded outside one,
 // exports a stand-in with the same message interface that runs in-process,
 // so tests get real ELK layouts through the app's own worker client.
@@ -24,4 +26,27 @@ export class FakeWorker {
   terminate() {
     this.terminated = true
   }
+}
+
+// The edge router's worker (lib/edgeRouter.worker.ts), in-process.
+export class FakeRouterWorker {
+  onmessage: ((message: Message) => void) | null = null
+  onerror: ((event: { message: string }) => void) | null = null
+  private terminated = false
+
+  postMessage(message: unknown) {
+    const request = structuredClone(message) as RouteRequest
+    setTimeout(() => {
+      if (!this.terminated) this.onmessage?.({ data: structuredClone(routeEdges(request)) })
+    })
+  }
+
+  terminate() {
+    this.terminated = true
+  }
+}
+
+// `new Worker(url)` for either of the app's workers.
+export function fakeWorkerFor(url: string | URL) {
+  return String(url).includes('edgeRouter') ? new FakeRouterWorker() : new FakeWorker()
 }

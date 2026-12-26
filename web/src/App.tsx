@@ -131,6 +131,8 @@ import { keepDraggedPositions } from './lib/dragRefresh'
 import { keepUnchangedNodes } from './lib/keepUnchanged'
 import { CULL_ABOVE_NODES } from './lib/largeGraph'
 import { layoutLatest } from './lib/layoutLatest'
+import { createEdgeRouting, withRoutes } from './lib/edgeRouting'
+import { routeInWorker } from './lib/edgeRouterWorker'
 import { useAutoAnimation } from './lib/useAutoAnimation'
 import { useKeepCanvasFocus } from './lib/useKeepCanvasFocus'
 import type { EdgeRoute } from './lib/edgeRoute'
@@ -215,7 +217,7 @@ function positionsToRecord(positions: Map<string, { x: number; y: number }>): No
 
 // What the graph on screen was laid out with: the persisted-positions scope
 // (positionScopeKey — for 'auto' it includes the resolved band shape, issue
-// #81), that shape, and the positions and ELK routes now in effect, kept in
+// #81), that shape, and the positions and edge routes now in effect, kept in
 // sync by every layout run and every drag so a refresh or drag doesn't need
 // to round-trip through storage. `scope` is null before the first layout of
 // a namespace/arrangement/filter selection, so that one reads from storage.
@@ -444,11 +446,18 @@ function App() {
   const [problemFilter, setProblemFilter] = useState<ProblemKind | null>(linkedView.problemFilter)
   // When "Show only problems" was last turned on with nothing to show.
   const [problemsNoticeAt, setProblemsNoticeAt] = useState<number | null>(null)
-  // Persisted positions and ELK routes (issues #43, #39) for the layout on
+  // Persisted positions and edge routes (issues #43, #39) for the layout on
   // screen — see LayoutMemory. Routes are fed back into the next layout so an
   // edge keeps a route that still fits its persisted endpoints when ELK's
   // fresh one no longer does (selectRoutes in lib/layout.ts).
   const layoutMemoryRef = useRef<LayoutMemory>(EMPTY_LAYOUT_MEMORY)
+  const [edgeRouting] = useState(() =>
+    createEdgeRouting(routeInWorker, (routes) => {
+      const memory = layoutMemoryRef.current
+      layoutMemoryRef.current = { ...memory, routes: new Map([...memory.routes, ...routes]) }
+      setState((prev) => (prev.status === 'ready' ? { ...prev, edges: withRoutes(prev.edges, routes) } : prev))
+    }),
+  )
   // The scope the Graph tab is showing ready, so switching to Overview and
   // back can refresh in place instead of discarding the selection and
   // layout. Cleared while a full load is in flight or after it failed, so
@@ -724,6 +733,13 @@ function App() {
       cancelled = true
     }
   }, [activeTab, graphScopeKey, namespaceParam, protocol, source, sourceSettled, bandArrangement, canvasSize, refreshInBackground])
+
+  // After the graph is on screen, so routing never holds it up.
+  useEffect(() => {
+    edgeRouting.update(
+      state.status === 'ready' ? { scope: layoutMemoryRef.current.scope, nodes: state.nodes, edges: state.edges } : null,
+    )
+  }, [edgeRouting, state])
 
   // Checked only against the graph the URL asked for. Without a source that
   // isn't final yet: a late /api/sources answer reloads the graph.
@@ -1373,6 +1389,7 @@ function App() {
       clearNodePositions(scope)
       layoutMemoryRef.current = { scope, shapeKey: plan.shapeKey, positions: positionsToRecord(positions), routes }
       saveLayoutMemory(namespaceParam, layoutMemoryRef.current)
+      edgeRouting.reset()
       // A new set, so a layout planned for the old arrangement is redone.
       collapsedRef.current = new Set(collapsed)
       setState({ status: 'ready', scope: loadedScope, nodes, edges, view, graph: data.graph, fetchedAt: data.fetchedAt })

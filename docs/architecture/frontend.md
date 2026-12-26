@@ -24,6 +24,7 @@ Overview tab: /api/topology?namespace=all + /api/timeseries  (no extra summary e
 | Feature | Where |
 |---|---|
 | Band layout: vertical, horizontal, or auto-packed to the canvas | `lib/bandArrangement.ts`, `lib/bandPacking.ts`, `lib/layout.ts` |
+| Edge routes around Workloads: from ELK inside a namespace, from our own router between two. An edge without one is a plain elbow. | `lib/edgeRoute.ts`, `lib/edgeRouter.ts`, `lib/edgeRouting.ts` |
 | Dragged node positions, saved per namespace selection and arrangement (**Rearrange** clears them) | `lib/nodePositions.ts`, `lib/dragRefresh.ts` |
 | Collapse a namespace into one node, or **Focus** one namespace | `lib/namespaceCollapse.ts` |
 | Focus mode with caller/dependency depth (1 hop, 2 hops, all) | `lib/focusDepth.ts`, `lib/reachability.ts` |
@@ -32,6 +33,12 @@ Overview tab: /api/topology?namespace=all + /api/timeseries  (no extra summary e
 | Edge glyphs: mTLS lock and error severity | `lib/flowSecurity.ts`, `lib/flowErrors.ts`, `FloatingEdge.tsx` |
 | Flows table with search and sorting; selecting a flow shows its PromQL | `FlowsTable.tsx`, `FlowDetailPanel.tsx` |
 | Display ▾ options: edge labels, low-traffic cutoff, plaintext highlight. They change how the graph is drawn, never the data. | `lib/displayOptions.ts` |
+
+**Routes between namespaces.** ELK lays out one namespace at a time, so it never sees these edges. The graph is drawn with elbows first, and `lib/edgeRouter.ts` replaces them from a web worker (about a second for 500 edges). No route runs behind a Workload, give or take 2 units at its border. Other namespaces' bands and all headers cost extra, so a route crosses them only when the way around is long. An edge with no clear way stays an elbow.
+
+`lib/edgeRouting.ts` decides when to route. Every edge between namespaces is routed on a new view and after Rearrange. When a Workload comes, goes or changes size, only edges without a route that still fits are; the others stay as they are. A refresh that only changes rates routes nothing.
+
+A drag routes nothing either. Dragging a Workload or a whole band turns its edges to other namespaces into elbows, and so does dropping a Workload onto another edge's route. They stay elbows until the Workloads change or the page is reloaded, which keeps the dragged positions. These routes aren't saved, so a reload computes them all again. If the worker fails, the elbows stay and the console says why.
 
 **Overview tab.** Cluster-wide stat tiles and traffic charts, computed from the same `/api/topology` response, plus `/api/timeseries` (`lib/overview.ts`, `TrafficCharts.tsx`).
 

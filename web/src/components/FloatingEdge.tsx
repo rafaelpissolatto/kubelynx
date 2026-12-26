@@ -26,7 +26,6 @@ import {
   type DirectionMark,
   type EdgeRoute,
   type KeepClear,
-  type Rect,
 } from '../lib/edgeRoute'
 
 // Corner radius for the elbow bend — larger than smoothstep's tiny default
@@ -112,17 +111,19 @@ function floatingElbowPath(sourceNode: InternalNode, targetNode: InternalNode): 
   return [path, labelX, labelY]
 }
 
-// Whether ELK's route can still be drawn at the nodes' *current* positions,
+// Whether the edge's route can still be drawn at the nodes' *current* positions,
 // re-checked live (during drags too), not just when layout picked it:
 // - Both endpoints must have moved by the same offset since layout (an
 //   untouched pair, or a namespace band dragged as one block) — see
 //   placeRoute. Dragging one endpoint on its own makes the route stale, and
-//   the edge reverts to the floating elbow until the next Rearrange gives
-//   ELK a chance to route it again. Decision for #39: ELK can't re-route
-//   around fixed positions (that's #46), and redrawing a detour computed for
-//   a node position that no longer exists — or bending the old polyline to
-//   reach the new spot — would show a path that looks obstacle-aware but
-//   isn't. The plain elbow is honest about being a fallback.
+//   the edge reverts to the floating elbow. One between two namespaces is
+//   routed again on a reload, which keeps the dragged positions, or when a
+//   Workload comes, goes or changes size (lib/edgeRouting.ts). Inside a
+//   namespace it takes a Rearrange, which discards them. Decision for #39:
+//   redrawing a detour computed for a node position that no longer exists —
+//   or bending the old polyline to reach the new spot — would show a path
+//   that looks obstacle-aware but isn't. The plain elbow is honest about
+//   being a fallback.
 // - No other workload box may sit on the route. Dropping a dragged node
 //   onto someone else's detour, or persisted positions (#43) disagreeing
 //   with the layout a route came from, would otherwise leave an "avoiding"
@@ -131,11 +132,7 @@ function routeIsLive(route: EdgeRoute, source: string, target: string, rects: Wo
   const sourceRect = rects.get(source)
   const targetRect = rects.get(target)
   if (!sourceRect || !targetRect) return false
-  const obstacles: Rect[] = []
-  for (const [id, rect] of rects) {
-    if (id !== source && id !== target) obstacles.push(rect)
-  }
-  return chooseRoute([route], sourceRect, targetRect, obstacles) !== null
+  return chooseRoute([route], sourceRect, targetRect, rects) !== null
 }
 
 // Boxes the chevron must stay clear of: the shown label, and every other
@@ -388,10 +385,11 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
 
   if (!sourceNode || !targetNode) return null
 
-  // Prefer the obstacle-aware route ELK computed during layout (issue #39),
-  // but only while it's still true: see routeIsLive. Edges ELK never routed
-  // (cross-namespace) have none. Both cases fall back to the floating elbow
-  // below — obstacle-unaware, but never pretending to be a computed detour.
+  // Prefer the obstacle-aware route from ELK (issue #39) or, between two
+  // namespaces, from our own router (issue #46), but only while it's still
+  // true: see routeIsLive. An edge without one, or whose route isn't ready
+  // yet, falls back to the floating elbow below — obstacle-unaware, but never
+  // pretending to be a computed detour.
   const routePoints =
     route && routeLive
       ? placeRoute(route, sourceNode.internals.positionAbsolute, targetNode.internals.positionAbsolute)
@@ -454,10 +452,12 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
       />
       {/* Live traffic (issue #44): dots travel along the edge's actual path,
           bends included. A negative `begin` staggers them evenly along the
-          path from the first frame instead of all starting at the source. */}
+          path from the first frame instead of all starting at the source.
+          A route that replaces the elbow gets new dots: Chromium leaves ones
+          that have only just appeared on their old path for a second or two. */}
       {trafficDots &&
         Array.from({ length: trafficDots.count }, (_, i) => (
-          <circle key={i} r={TRAFFIC_DOT_RADIUS} className="flow-edge__traffic-dot">
+          <circle key={routePoints ? `route-${i}` : i} r={TRAFFIC_DOT_RADIUS} className="flow-edge__traffic-dot">
             <animateMotion
               dur={`${trafficDots.durationSeconds}s`}
               begin={`${(-i * trafficDots.durationSeconds) / trafficDots.count}s`}
