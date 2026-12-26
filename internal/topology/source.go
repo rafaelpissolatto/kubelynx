@@ -33,12 +33,12 @@ func IsValidSource(source string) bool {
 // every other source — BuildTopology's control flow never branches on
 // source beyond calling these methods (see ADR 0002).
 type querySource interface {
-	// buildQuery renders the PromQL query to run for a namespaces/protocol
+	// buildQuery renders the PromQL query to run for a namespace/protocol
 	// scope. classes governs how ProtocolHTTP/ProtocolGRPC are recognized
 	// for a source that classifies by port rather than a native label
 	// (Beyla); a source with a native application-protocol label (Istio)
 	// may ignore it.
-	buildQuery(namespaces []string, protocol string, classes ProtocolClasses) string
+	buildQuery(filter namespaceFilter, protocol string, classes ProtocolClasses) string
 
 	// mapSample reads one sample; ok=false means it has no edge identity.
 	mapSample(metric model.Metric) (sample mappedSample, ok bool)

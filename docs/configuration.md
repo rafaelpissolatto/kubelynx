@@ -18,6 +18,36 @@ KubeLynx is configured with command-line flags. The Helm chart sets them from it
 | `-prometheus-basic-auth-password-file` | none | File containing the Basic-auth password (surrounding whitespace trimmed). Re-read on every request, so a rotated Secret applies without a restart. Requires `-prometheus-basic-auth-username`. There is deliberately no literal-password flag. |
 | `-protocol-ports-file` | built-in defaults | JSON file overriding the HTTP/gRPC port classification, e.g. `{"http":["8081"],"grpc":["50052"]}` |
 | `-tcp-port-allowlist-file` | built-in defaults | JSON file overriding the TCP known-ports allowlist, e.g. `{"tcp":["80","443","8080"]}` |
+| `-auth-mode` | `none` | How users sign in. Only `none` (no sign-in) is available so far |
+| `-access-rules-file` | none | JSON file with the [access rules](#access-rules). Omit to leave them off. Refused at startup when `-auth-mode` is `none` |
+
+## Access rules
+
+> Not usable yet: the rules need a sign-in mode, and none is built so far (#157, #158). The chart has no values for them until then.
+
+The rules say which namespaces each team may see. Admins see all of them.
+
+```json
+{
+  "admins": {"groups": ["platform-team"], "users": []},
+  "teams": [
+    {
+      "name": "payments",
+      "groups": ["payments-devs"],
+      "users": ["contractor@example.com"],
+      "namespaces": ["payments", "payments-*"]
+    }
+  ],
+  "defaultNamespaces": [],
+  "otherNamespaces": "mask"
+}
+```
+
+- **A user matches** by name or by any of their groups. Someone in several teams sees all of their namespaces combined.
+- **`namespaces`** takes exact names, or a prefix ending in `*`. `payments-*` matches `payments-eu`, but not `payments`. `*` on its own is refused: list people who should see everything under `admins`.
+- **`defaultNamespaces`** is what a signed-in user in no team sees. Empty means nothing.
+- **`otherNamespaces`** is what a team sees when its traffic leaves its namespaces. `mask` (default) shows one "Other namespaces" node; `show` keeps the real name.
+- **Mistakes stop startup:** an unknown key, a team listed twice, or a team with no members or no namespaces is an error. The file is read once, at startup.
 
 ## URL parameters
 

@@ -128,7 +128,7 @@ func assertKinds(t *testing.T, g topology.Graph, want map[string]string) {
 
 func buildIstio(t *testing.T, api promv1.API, namespace string) topology.Graph {
 	t.Helper()
-	g, err := topology.BuildTopology(context.Background(), api, []string{namespace}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	g, err := topology.BuildTopology(context.Background(), api, []string{namespace}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -234,7 +234,7 @@ func TestBuildTopology_Istio_OwnerKindConflictStaysEmpty(t *testing.T) {
 func TestBuildTopology_Beyla_SkipsOwnerKindLookup(t *testing.T) {
 	api, fake := newOwnerKindAPI(t, fullAttributeResult, kindResponse{body: kindResult("demo-backend/backend=StatefulSet")})
 
-	g, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	g, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}

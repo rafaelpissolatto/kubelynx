@@ -1,6 +1,8 @@
 # HTTP API
 
-The backend serves JSON under `/api/`, plus `/healthz` and the embedded UI at `/`. Every endpoint is documented as `GET` (handlers don't check the method) and needs no authentication: KubeLynx has none of its own, see [security.md](security.md). An endpoint that needs Prometheus returns `502 failed to query prometheus` when Prometheus fails, and the UI shows "Prometheus unreachable".
+The backend serves JSON under `/api/`, plus `/healthz` and the embedded UI at `/`. Every endpoint is documented as `GET` (handlers don't check the method) and needs no authentication by default, see [security.md](security.md). An endpoint that needs Prometheus returns `502 failed to query prometheus` when Prometheus fails, and the UI shows "Prometheus unreachable".
+
+**With sign-in on**, every `/api/` request without a user returns `401`, and responses carry `Cache-Control: no-store`. **With access rules on too**, a limited user gets only their namespaces, as noted per endpoint. No sign-in mode is built yet (#157, #158), so neither can happen today.
 
 ## `GET /api/topology`
 
@@ -13,6 +15,11 @@ The graph, described in [topology-model.md](topology-model.md).
 | `source` | `beyla` | `beyla`, `istio` |
 
 An invalid `protocol` or `source` returns `400`.
+
+For a limited user:
+
+- `all` means all of their namespaces. Naming any other one returns `403`, with the same text whether or not it exists. Leaving `namespace` out still means `default`, so it's a `403` if they don't have that one.
+- With `otherNamespaces: mask`, Workloads outside their namespaces become one node, `{"id": "other-namespaces", "name": "Other namespaces", "namespace": "", "masked": true}`. A Flow to or from it has no `query`. With `show`, the Workloads they talk to directly keep their names.
 
 ```sh
 curl 'localhost:8080/api/topology?namespace=mesh-backend&source=istio'
@@ -34,7 +41,7 @@ curl 'localhost:8080/api/topology?namespace=mesh-backend&source=istio'
 
 ## `GET /api/timeseries`
 
-Cluster-wide traffic history for the Overview charts. It uses the same source selector as `/api/topology`, with no namespace scoping.
+Traffic history for the Overview charts, over the whole cluster. It uses the same source selector as `/api/topology`. For a limited user it counts only traffic with at least one end in their namespaces.
 
 | Param | Default | Values |
 |---|---|---|
@@ -59,7 +66,7 @@ The sources that currently have data in Prometheus, plus the `default` the UI op
 
 ## `GET /api/namespaces`
 
-The namespaces seen in Beyla's or Istio's metrics, plus the "all" sentinel. The UI echoes that sentinel back instead of hardcoding it.
+The namespaces seen in Beyla's or Istio's metrics, plus the "all" sentinel. The UI echoes that sentinel back instead of hardcoding it. A limited user gets only their own namespaces.
 
 ```json
 {"namespaces": ["demo-backend", "demo-frontend", "mesh-backend"], "all": "all"}
@@ -79,6 +86,14 @@ Operator settings the UI needs ([ADR 0004](../adr/0004-runtime-config-endpoint.m
 
 ```json
 {"refreshIntervalMs": 15000, "namespaceWarnThreshold": 6, "errorWarnPercent": 1, "errorCriticalPercent": 5}
+```
+
+## `GET /api/me`
+
+The sign-in mode and who the user is. `limited` means access rules leave some namespaces out. With sign-in off:
+
+```json
+{"mode": "none", "user": "", "limited": false, "teams": []}
 ```
 
 ## `GET /healthz`

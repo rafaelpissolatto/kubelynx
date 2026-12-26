@@ -64,24 +64,29 @@ type seriesQuery struct {
 // timeseriesQueries returns the charts the given source supports: a total
 // byte rate for Beyla, and request rate plus p95 latency for Istio. The
 // frontend renders exactly what comes back, so a source never offers a chart
-// it can't fill.
-func timeseriesQueries(source string) []seriesQuery {
+// it can't fill. For a limited filter they sum the Flows with either end in
+// it, the ones /api/topology returns; "or" keeps a Flow with both ends in it
+// from counting twice.
+func timeseriesQueries(source string, filter namespaceFilter) []seriesQuery {
+	requests := fmt.Sprintf("rate(%s[%s])", istioRequestsMetric, window)
+	latency := fmt.Sprintf("rate(%s_bucket[%s])", istioLatencyMetric, window)
+	if !filter.everything {
+		requests = istioRequestsQuery(istioRequestsMetric, filter, "")
+		latency = istioRequestsQuery(istioLatencyMetric+"_bucket", filter, "")
+	}
 	if source == SourceIstio {
 		return []seriesQuery{
 			{
 				id:    "requests",
 				label: "Requests",
 				unit:  TimeseriesUnitRequestsPerSecond,
-				query: fmt.Sprintf("sum(rate(%s[%s]))", istioRequestsMetric, window),
+				query: fmt.Sprintf("sum(%s)", requests),
 			},
 			{
 				id:    "latency",
 				label: "p95 latency",
 				unit:  TimeseriesUnitMilliseconds,
-				query: fmt.Sprintf(
-					`histogram_quantile(0.95, sum by (le) (rate(%s_bucket[%s])))`,
-					istioLatencyMetric, window,
-				),
+				query: fmt.Sprintf(`histogram_quantile(0.95, sum by (le) (%s))`, latency),
 			},
 		}
 	}
@@ -89,15 +94,16 @@ func timeseriesQueries(source string) []seriesQuery {
 		id:    "bytes",
 		label: "Bytes",
 		unit:  TimeseriesUnitBytesPerSecond,
-		query: fmt.Sprintf(`sum(rate(%s{direction!="response"}[%s]))`, metricName, window),
+		query: fmt.Sprintf(`sum(%s)`, buildTopologyQuery(filter, ProtocolAll, ProtocolClasses{})),
 	}}
 }
 
 // BuildTimeseries runs the source's range queries over the trailing window
 // and returns one series per chart. Points are Unix seconds and sorted; NaN
 // and infinite samples (a histogram quantile over an empty window) are
-// dropped rather than encoded, which JSON can't represent.
-func BuildTimeseries(ctx context.Context, api promv1.API, source string, window, step time.Duration) (Timeseries, error) {
+// dropped rather than encoded, which JSON can't represent. Only traffic
+// touching a namespace in scope is counted.
+func BuildTimeseries(ctx context.Context, api promv1.API, source string, window, step time.Duration, scope Scope) (Timeseries, error) {
 	end := time.Now()
 	start := end.Add(-window)
 	queryRange := promv1.Range{Start: start, End: end, Step: step}
@@ -109,7 +115,12 @@ func BuildTimeseries(ctx context.Context, api promv1.API, source string, window,
 		Start:  float64(start.Unix()),
 		End:    float64(end.Unix()),
 	}
-	for _, q := range timeseriesQueries(source) {
+	filter := scope.all()
+	for _, q := range timeseriesQueries(source, filter) {
+		if filter.empty() {
+			ts.Series = append(ts.Series, TimeseriesSeries{ID: q.id, Label: q.label, Unit: q.unit, Points: []TimeseriesPoint{}})
+			continue
+		}
 		result, warnings, err := api.QueryRange(ctx, q.query, queryRange)
 		if err != nil {
 			return Timeseries{}, fmt.Errorf("querying prometheus timeseries %q for source %q: %w", q.id, source, err)

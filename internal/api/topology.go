@@ -3,6 +3,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
+	"github.com/rafaelpissolatto/kubelynx/internal/access"
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
@@ -27,7 +29,9 @@ const DefaultNamespace = "default"
 // topology.ProtocolClasses). cardinality governs which TCP ports get
 // individual edges vs. folding into topology.MultiplePorts (see
 // topology.PortCardinality). source defaults to topology.SourceBeyla and
-// must otherwise be one of topology.ValidSources.
+// must otherwise be one of topology.ValidSources. The user's access.Identity
+// limits what comes back: "all" means all of theirs, and naming any other
+// namespace is a 403.
 func TopologyHandler(prom promv1.API, classes topology.ProtocolClasses, cardinality topology.PortCardinality) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		namespaces := parseNamespaces(r.URL.Query().Get("namespace"))
@@ -44,7 +48,14 @@ func TopologyHandler(prom promv1.API, classes topology.ProtocolClasses, cardinal
 			return
 		}
 
-		graph, err := topology.BuildTopology(r.Context(), prom, namespaces, protocol, classes, cardinality, source)
+		id := access.FromContext(r.Context())
+		graph, err := topology.BuildTopology(r.Context(), prom, namespaces, protocol, classes, cardinality, source, id.Scope)
+		if errors.Is(err, topology.ErrNamespaceNotAllowed) {
+			slog.WarnContext(r.Context(), "namespace access denied", "user", id.User, "namespaces", namespaces)
+			// The same words whether or not the namespace exists.
+			http.Error(w, "you don't have access to every namespace in this request", http.StatusForbidden)
+			return
+		}
 		if err != nil {
 			slog.ErrorContext(r.Context(), "building topology", "namespaces", namespaces, "protocol", protocol, "source", source, "error", err)
 			http.Error(w, "failed to query prometheus", http.StatusBadGateway)

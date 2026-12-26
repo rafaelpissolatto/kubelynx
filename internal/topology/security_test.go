@@ -124,7 +124,7 @@ func TestBuildTopology_Istio_Security(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			api := newFakeAPI(t, istioSecurityResult(t, tt.samples), http.StatusOK)
 
-			graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+			graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 			if err != nil {
 				t.Fatalf("BuildTopology: %v", err)
 			}
@@ -170,7 +170,7 @@ func TestBuildTopology_Istio_Security_PerEdge(t *testing.T) {
 }`
 	api := newFakeAPI(t, body, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestBuildTopology_Istio_Security_PerEdge(t *testing.T) {
 func TestBuildTopology_Beyla_OmitsSecurity(t *testing.T) {
 	api := newFakeAPI(t, fullAttributeResult, http.StatusOK)
 
-	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla)
+	graph, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}

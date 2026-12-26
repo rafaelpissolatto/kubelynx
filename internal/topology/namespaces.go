@@ -54,8 +54,9 @@ var namespaceQueries = []namespaceQuery{
 // ListNamespaces returns the sorted, deduplicated set of namespaces observed
 // in Beyla's or Istio's metrics, via Prometheus label_values queries — no
 // Kubernetes API access. A source without data adds nothing; a failed query
-// fails the list, rather than passing off a partial one as complete.
-func ListNamespaces(ctx context.Context, api promv1.API) ([]string, error) {
+// fails the list, rather than passing off a partial one as complete. Names
+// outside scope are left out.
+func ListNamespaces(ctx context.Context, api promv1.API, scope Scope) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, namespacesTimeout)
 	defer cancel()
 
@@ -91,7 +92,9 @@ func ListNamespaces(ctx context.Context, api promv1.API) ([]string, error) {
 
 	namespaces := make([]string, 0, len(seen))
 	for ns := range seen {
-		namespaces = append(namespaces, ns)
+		if scope.Allows(ns) {
+			namespaces = append(namespaces, ns)
+		}
 	}
 	sort.Strings(namespaces)
 	return namespaces, nil

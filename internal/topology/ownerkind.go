@@ -37,7 +37,7 @@ var ownerKindTimeout = 3 * time.Second
 func fillOwnerKinds(ctx context.Context, api promv1.API, nodes map[string]Workload) {
 	seen := map[string]struct{}{}
 	for _, n := range nodes {
-		if n.OwnerKind == "" {
+		if n.OwnerKind == "" && !n.Masked {
 			seen[n.Namespace] = struct{}{}
 		}
 	}

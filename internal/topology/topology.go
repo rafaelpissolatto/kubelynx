@@ -55,9 +55,21 @@ type edgeKey struct {
 // Callers enforce IsValidProtocol and IsValidSource
 // themselves (see internal/api); BuildTopology does not reject an oversized
 // namespaces slice or an invalid protocol/source on its own.
-func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, protocol string, classes ProtocolClasses, cardinality PortCardinality, source string) (Graph, error) {
+//
+// scope limits what is returned: a namespace outside it is
+// ErrNamespaceNotAllowed, AllNamespaces means every namespace in it, and the
+// far end of a Flow that leaves it is masked unless the scope shows others.
+func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, protocol string, classes ProtocolClasses, cardinality PortCardinality, source string, scope Scope) (Graph, error) {
+	filter, err := scope.filter(namespaces)
+	if err != nil {
+		return Graph{}, err
+	}
+	if filter.empty() {
+		return Graph{Nodes: []Workload{}, Edges: []Flow{}}, nil
+	}
+
 	qs := sourceFor(source)
-	query := qs.buildQuery(namespaces, protocol, classes)
+	query := qs.buildQuery(filter, protocol, classes)
 
 	result, warnings, err := api.Query(ctx, query, time.Now())
 	if err != nil {
@@ -86,6 +98,11 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 	edgeServices := map[edgeKey][]serviceRef{}
 
 	add := func(m mappedSample, value float64) {
+		// Masking comes before aggregation, so masked Flows add up.
+		var visible bool
+		if m.src, m.dst, visible = scope.apply(m.src, m.dst); !visible {
+			return
+		}
 		mergeWorkload(nodes, m.src)
 		mergeWorkload(nodes, m.dst)
 
@@ -160,6 +177,10 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 
 	edges := make([]Flow, 0, len(edgeOrder))
 	for _, key := range edgeOrder {
+		var query string
+		if src, dst := nodes[key.source], nodes[key.target]; !src.Masked && !dst.Masked {
+			query = qs.edgeQuery(src, dst, key.protocol, key.port, cardinality, edgeServices[key])
+		}
 		security, mtlsRatio := edgeSecurity(edgePolicyRates[key])
 		edges = append(edges, Flow{
 			Source:    key.source,
@@ -168,7 +189,7 @@ func BuildTopology(ctx context.Context, api promv1.API, namespaces []string, pro
 			Port:      key.port,
 			Rate:      edgeValues[key],
 			Metric:    edgeMetric[key],
-			Query:     qs.edgeQuery(nodes[key.source], nodes[key.target], key.protocol, key.port, cardinality, edgeServices[key]),
+			Query:     query,
 			Security:  security,
 			MTLSRatio: mtlsRatio,
 			ErrorRate: errorRate(edgeOutcomes[key]),
@@ -245,8 +266,8 @@ func edgeSecurity(policyRates map[string]float64) (security string, mtlsRatio fl
 // sources (see ADR 0002).
 type beylaSource struct{}
 
-func (beylaSource) buildQuery(namespaces []string, protocol string, classes ProtocolClasses) string {
-	return buildTopologyQuery(namespaces, protocol, classes)
+func (beylaSource) buildQuery(filter namespaceFilter, protocol string, classes ProtocolClasses) string {
+	return buildTopologyQuery(filter, protocol, classes)
 }
 
 // enrichNodes is a no-op: Beyla reports k8s_*_owner_type itself.
@@ -298,18 +319,18 @@ func (beylaSource) edgeQuery(src, dst Workload, protocol, port string, cardinali
 // direction!="response" drops the reverse-traffic half of each connection,
 // which Beyla reports on a fresh ephemeral dst_port per connection — without
 // this a single logical flow explodes into one series per connection
-// instead of settling on the server's port. namespaces == [AllNamespaces]
-// omits the namespace filter entirely, matching every namespace observed;
-// otherwise the query matches a series touching any namespace in the set.
+// instead of settling on the server's port. A filter for everything
+// omits the namespace matchers entirely; otherwise the query matches a series
+// touching any namespace the filter does, once even if both ends match.
 // protocol adds the ProtocolClasses-derived scoping from protocolMatcher, or
 // nothing for ProtocolAll.
-func buildTopologyQuery(namespaces []string, protocol string, classes ProtocolClasses) string {
+func buildTopologyQuery(filter namespaceFilter, protocol string, classes ProtocolClasses) string {
 	protoMatcher := commaSuffixed(protocolMatcher(protocol, classes))
 
-	if IsAllNamespaces(namespaces) {
+	if filter.everything {
 		return fmt.Sprintf(`rate(%s{%sdirection!="response"}[%s])`, metricName, protoMatcher, window)
 	}
-	pattern := namespaceRegexPattern(namespaces)
+	pattern := filter.pattern
 	return fmt.Sprintf(
 		`rate(%s{k8s_src_namespace=~%q,%sdirection!="response"}[%s]) or rate(%s{k8s_dst_namespace=~%q,%sdirection!="response"}[%s])`,
 		metricName, pattern, protoMatcher, window, metricName, pattern, protoMatcher, window,
