@@ -68,6 +68,8 @@ import { loadFocusDepth, saveFocusDepth } from './lib/focusDepth'
 import type { FocusDepth } from './lib/reachability'
 import { WorkloadSearch } from './components/WorkloadSearch'
 import { SemanticZoom, ZoomReadout } from './components/ZoomControls'
+import { RevealSelection } from './components/RevealSelection'
+import { JUMP_DURATION_MS, JUMP_MIN_ZOOM } from './lib/bringIntoView'
 import { canvasKeyAction } from './lib/canvasKeys'
 import { FloatingEdge } from './components/FloatingEdge'
 import { DetouringEdges } from './components/DetouringEdges'
@@ -146,14 +148,11 @@ const FLOWS_PANEL_RESIZE_STEP = 20
 // Fallback used only until the --accent custom property has been read from
 // the DOM once (see accentColor below) — matches the dark theme's default.
 const DEFAULT_ACCENT = '#b79cff'
-// Zoom a search jump settles at (issue #77) when the view is further out
-// than this; a closer view is kept as-is and only panned.
-const SEARCH_JUMP_MIN_ZOOM = 1
 // React Flow's default minZoom (0.5) stops fitView short on a phone-width
 // canvas, leaving most workloads off-screen (#97). The stacked layout lets it
 // zoom out far enough to fit; side by side keeps the default.
 const STACKED_MIN_ZOOM = 0.1
-const SEARCH_JUMP_DURATION_MS = 300
+const DEFAULT_MIN_ZOOM = 0.5
 // Viewport animation for keyboard pan/zoom (0 under reduced motion).
 const CANVAS_KEY_DURATION_MS = 120
 const PROBLEMS_NOTICE_MS = 3000
@@ -372,6 +371,11 @@ function App() {
   const [pendingSelection, setPendingSelection] = useState<ViewSelection | null>(
     linkedView.workload || linkedView.flow ? linkedView : null,
   )
+  // A selection just restored from the URL still has to be brought into view.
+  const [revealPending, setRevealPending] = useState(false)
+  // How far out the last reveal had to zoom, if beyond the usual minimum: the
+  // ends of a flow can be further apart than that shows.
+  const [revealedZoom, setRevealedZoom] = useState(DEFAULT_MIN_ZOOM)
   const [linkNotice, setLinkNotice] = useState<string | null>(null)
   // Search (issue #77): the raw query, and the workload last stepped to with
   // Enter — an ID rather than an index, so a refresh that adds or drops
@@ -690,6 +694,8 @@ function App() {
     dispatchGraphHealth('reset')
     setSelectedFlowId(null)
     setSelectedWorkloadId(null)
+    setRevealPending(false)
+    setRevealedZoom(DEFAULT_MIN_ZOOM)
     // Persisted positions are per namespace scope *and* (resolved) band
     // arrangement (see positionScopeKey), so switching arrangement re-lays
     // out (issue #51); loadTopology reads them for whichever scope applies.
@@ -734,6 +740,7 @@ function App() {
     setSelectedFlowId(flow)
     setLinkNotice(notice)
     setPendingSelection(null)
+    setRevealPending(workload !== null || flow !== null)
   }
 
   const { workload: urlWorkload, flow: urlFlow } = pendingSelection ?? {
@@ -928,6 +935,17 @@ function App() {
     [state, selectedWorkloadId, selectedFlowId],
   )
 
+  // As drawn: a Workload in a collapsed namespace is that namespace's box.
+  const revealNodeIds = useMemo(() => {
+    if (!revealPending || state.status !== 'ready') return null
+    const ids = [selectedWorkloadId, selectedFlow?.source, selectedFlow?.target]
+    return [...new Set(ids.flatMap((id) => renderedNodeId(state.view, id ?? null) ?? []))]
+  }, [revealPending, state, selectedWorkloadId, selectedFlow])
+  const handleRevealed = useCallback((zoom: number) => {
+    setRevealPending(false)
+    setRevealedZoom((lowest) => Math.min(lowest, zoom))
+  }, [])
+
   const selectedWorkload = useMemo(() => {
     if (state.status !== 'ready' || !selectedWorkloadId) return null
     return state.graph.nodes.find((workload) => workload.id === selectedWorkloadId) ?? null
@@ -1065,8 +1083,8 @@ function App() {
       node.internals.positionAbsolute.x + width / 2,
       node.internals.positionAbsolute.y + height / 2,
       {
-        zoom: Math.max(flowInstance.getZoom(), SEARCH_JUMP_MIN_ZOOM),
-        duration: reduceMotion ? 0 : SEARCH_JUMP_DURATION_MS,
+        zoom: Math.max(flowInstance.getZoom(), JUMP_MIN_ZOOM),
+        duration: reduceMotion ? 0 : JUMP_DURATION_MS,
       },
     )
   }
@@ -1199,13 +1217,6 @@ function App() {
   const noTrafficEverObserved = namespacesLoaded && namespaces.length === 0
   const hasGraph = state.status === 'ready' && state.nodes.length > 0
   const cullOffscreen = renderedNodes.length > CULL_ABOVE_NODES
-
-  // React Flow's own first fit waits for a node to mount, which never happens
-  // when culling leaves none in the not-yet-fitted view.
-  function handleFlowInit(instance: ReactFlowInstance) {
-    setFlowInstance(instance)
-    void instance.fitView()
-  }
 
   // Drags widen the panel toward the left (the handle sits on its left
   // edge), so a decreasing clientX as the pointer moves left translates to
@@ -1626,19 +1637,20 @@ function App() {
                       ariaLabelConfig={ariaLabelConfig}
                       fitView
                       onlyRenderVisibleElements={cullOffscreen}
-                      minZoom={stackedLayout ? STACKED_MIN_ZOOM : undefined}
+                      minZoom={Math.min(stackedLayout ? STACKED_MIN_ZOOM : DEFAULT_MIN_ZOOM, revealedZoom)}
                       proOptions={{ hideAttribution: true }}
                       selectNodesOnDrag={false}
                       onNodesChange={handleNodesChange}
                       onNodeDragStop={handleNodeDragStop}
                       onEdgeClick={handleEdgeClick}
                       onPaneClick={clearSelection}
-                      onInit={handleFlowInit}
+                      onInit={setFlowInstance}
                       onMove={keepCanvasFocus}
                     >
                       {cullOffscreen && <DetouringEdges edges={renderedEdges} onEdgeClick={handleEdgeClick} />}
                       <Background color="var(--rf-background-dot)" />
                       <SemanticZoom target={canvasRef} />
+                      <RevealSelection nodeIds={revealNodeIds} onRevealed={handleRevealed} />
                       <Controls showInteractive={false}>
                         <ZoomReadout />
                       </Controls>

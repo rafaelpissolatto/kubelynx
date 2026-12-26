@@ -37,6 +37,7 @@ The UI keeps the current view in its URL, so you can reload it, bookmark it or s
 | `refreshInterval` | `5000` | `-refresh-interval` | Polling interval in milliseconds, at least `1000`. Only read, never written by the UI |
 
 - **Back and Forward** step through selections. Other changes update the current history entry.
+- **A selected Workload or flow that is out of view** is brought into view when a link is opened, and on Back and Forward. For a flow, that means both ends, zooming out as far as it takes. If it's already in view, the canvas doesn't move.
 - **A Workload or flow that isn't in the graph** is dropped with a notice, and the rest of the view opens.
 - **Saved preferences** give way to the URL, so everyone who opens a link sees the same thing. A URL with any of these parameters except `refreshInterval` overrides the saved *Show only problems*. The saved focus depth is overridden only when the URL selects a Workload. Opening a link doesn't change what is saved.
 - **`namespace=default`** is written out when leaving it off would let a saved *Show only problems* change the view on reload.

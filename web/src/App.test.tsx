@@ -8,6 +8,8 @@ import App from './App'
 import type { Graph } from './lib/topology'
 import { loadDisplayOptions, saveDisplayOptions, DEFAULT_DISPLAY_OPTIONS } from './lib/displayOptions'
 import { loadFocusDepth, saveFocusDepth } from './lib/focusDepth'
+import { positionScopeKey, saveNodePositions } from './lib/nodePositions'
+import { CULL_ABOVE_NODES } from './lib/largeGraph'
 import { FakeWorker } from './test/fakeWorker'
 
 const REFRESH_MS = 15000
@@ -806,6 +808,152 @@ describe('App deep links', () => {
     await user.click(screen.getByRole('button', { name: 'Copy link' }))
     expect(await navigator.clipboard.readText()).toBe(window.location.href)
     expect(window.location.search).toBe(`?${A_TO_B}`)
+  })
+})
+
+describe('App bringing a linked selection into view (issue #148)', () => {
+  const CANVAS = { width: 1000, height: 800 }
+  const at = (search: string) => window.history.replaceState(null, '', `/${search}`)
+  const view = () => {
+    const transform = document.querySelector<HTMLElement>('.react-flow__viewport')!.style.transform
+    const [x, y, zoom] = transform.match(/-?[\d.]+(?:e-?\d+)?/g)!.map(Number)
+    return { x, y, zoom }
+  }
+  const inView = ({ x, y }: { x: number; y: number }) => {
+    const { x: panX, y: panY, zoom } = view()
+    const left = x * zoom + panX
+    const top = y * zoom + panY
+    return left >= 0 && left <= CANVAS.width && top >= 0 && top <= CANVAS.height
+  }
+  const canvas = () => screen.getByRole('main', { name: 'Topology graph' })
+  // Gives any move that shouldn't happen the time to happen.
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+
+  // Too far apart for the default fit to show either.
+  const A = { x: 0, y: 0 }
+  const B = { x: 12000, y: 6000 }
+  const farApart = () => saveNodePositions(positionScopeKey('default', 'auto'), { 'default/a': A, 'default/b': B })
+
+  async function back() {
+    await act(async () => {
+      const done = new Promise((resolve) => window.addEventListener('popstate', resolve, { once: true }))
+      window.history.back()
+      await done
+    })
+  }
+
+  beforeEach(() => {
+    // Moves are immediate under reduced motion.
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((query: string) => ({
+        matches: query.includes('reduced-motion'),
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    )
+    // jsdom runs frames on setInterval, which is faked; fits wait for one.
+    vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => setTimeout(() => run(performance.now()), 0))
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+    // jsdom has no layout: only the canvas gets a size.
+    const size = (length: number) =>
+      function (this: HTMLElement) {
+        return this.classList.contains('react-flow') || this.classList.contains('react-flow__renderer') ? length : 0
+      }
+    vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockImplementation(size(CANVAS.width))
+    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(size(CANVAS.height))
+  })
+
+  // Drops the entries Back left ahead, which the next test would count.
+  afterEach(() => window.history.pushState(null, '', '/'))
+
+  it('centres on a linked workload the default fit leaves out', async () => {
+    farApart()
+    at('?source=beyla&workload=default/b')
+    await renderLoadedGraph()
+    await until(() => expect(inView(B)).toBe(true))
+    expect(view().zoom).toBe(1)
+    expect(inView(A)).toBe(false)
+  })
+
+  it('fits both ends of a linked flow', async () => {
+    farApart()
+    at('?source=beyla&flow=default/a,default/b')
+    await renderLoadedGraph()
+    await until(() => expect([inView(A), inView(B)]).toEqual([true, true]))
+  })
+
+  it('keeps the default fit when the linked selection is in it', async () => {
+    await renderLoadedGraph()
+    await settle()
+    const defaultFit = view()
+
+    cleanup()
+    at('?source=beyla&workload=default/b&flow=default/a,default/b')
+    await renderLoadedGraph()
+    await settle()
+    expect(view()).toEqual(defaultFit)
+  })
+
+  it('leaves the view to the user from then on, refreshes included', async () => {
+    farApart()
+    at('?source=beyla&workload=default/b')
+    const user = await renderLoadedGraph()
+    await until(() => expect(inView(B)).toBe(true))
+
+    act(() => canvas().focus())
+    await user.keyboard('{ArrowRight>20/}')
+    const panned = view()
+    expect(inView(B)).toBe(false)
+    topology = () => ok({ ...graph, edges: [] })
+    tick()
+    await screen.findByText('2 workloads · 0 flows')
+    await settle()
+    expect(view()).toEqual(panned)
+  })
+
+  it('Back moves only when the selection it restores is out of view', async () => {
+    farApart()
+    at('?source=beyla&workload=default/b')
+    const user = await renderLoadedGraph()
+    await until(() => expect(inView(B)).toBe(true))
+    act(() => canvas().focus())
+
+    await user.keyboard('{Escape}{ArrowRight}')
+    const nudged = view()
+    await back()
+    await settle()
+    expect(view()).toEqual(nudged)
+
+    await user.keyboard('{Escape}{ArrowRight>20/}')
+    expect(inView(B)).toBe(false)
+    await back()
+    await until(() => expect(inView(B)).toBe(true))
+  })
+
+  it('finds a workload that is not in the DOM', async () => {
+    const nodes = Array.from({ length: CULL_ABOVE_NODES + 1 }, (_, i) => ({
+      id: `default/w${i}`,
+      name: `w${i}`,
+      namespace: 'default',
+    }))
+    topology = () => ok({ nodes, edges: [] })
+    const positions = Object.fromEntries(nodes.map(({ id }, i) => [id, { x: i * 400, y: 0 }]))
+    saveNodePositions(positionScopeKey('default', 'auto'), positions)
+    const last = nodes.at(-1)!
+    const drawn = () => document.querySelector(`.react-flow__node[data-id="${last.id}"]`)
+
+    render(<App />)
+    await screen.findByText(`${nodes.length} workloads · 0 flows`)
+    await settle()
+    expect(drawn()).toBeNull()
+
+    cleanup()
+    at(`?source=beyla&workload=${last.id}`)
+    render(<App />)
+    await until(() => expect(drawn()).not.toBeNull())
+    expect(inView(positions[last.id])).toBe(true)
   })
 })
 
