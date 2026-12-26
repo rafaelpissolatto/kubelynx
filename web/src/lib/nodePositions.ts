@@ -99,6 +99,10 @@ export function clearNodePositions(scopeKey: string): void {
 // the ELK layout they came from (topology changed since), the stored route
 // is what still connects them — see selectRoutes in lib/layout.ts. Cleared
 // together with positions by clearNodePositions (Rearrange).
+//
+// Routes from our own router (issue #46) are left out. They can be computed
+// again for any positions, and on a large graph they would add two thirds to
+// what is stored, which can cost the user's dragged positions their room.
 const ROUTES_STORAGE_PREFIX = 'kubelynx.edgeRoutes.'
 
 function routesStorageKey(scopeKey: string): string {
@@ -138,7 +142,7 @@ export function loadEdgeRoutes(scopeKey: string): Map<string, EdgeRoute> {
 
 export function saveEdgeRoutes(scopeKey: string, routes: Map<string, EdgeRoute>): void {
   try {
-    localStorage.setItem(routesStorageKey(scopeKey), JSON.stringify(Object.fromEntries(routes)))
+    localStorage.setItem(routesStorageKey(scopeKey), JSON.stringify(Object.fromEntries([...routes].filter(([, route]) => !route.byRouter))))
   } catch {
     // Without it, routes just fall back to the floating elbow sooner.
   }

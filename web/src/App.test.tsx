@@ -10,7 +10,8 @@ import { loadDisplayOptions, saveDisplayOptions, DEFAULT_DISPLAY_OPTIONS } from 
 import { loadFocusDepth, saveFocusDepth } from './lib/focusDepth'
 import { positionScopeKey, saveNodePositions } from './lib/nodePositions'
 import { CULL_ABOVE_NODES } from './lib/largeGraph'
-import { FakeWorker } from './test/fakeWorker'
+import { routeEdges, type RouteRequest } from './lib/edgeRouter'
+import { FakeRouterWorker, FakeWorker } from './test/fakeWorker'
 
 const REFRESH_MS = 15000
 const ALL = '__all__'
@@ -1232,6 +1233,155 @@ describe('App layout in flight', () => {
     } finally {
       Object.assign(window, { innerWidth: width, innerHeight: height })
     }
+  })
+})
+
+describe('App edges between namespaces (issue #46)', () => {
+  const names = ['data/db', 'shop/cart', 'shop/web', 'shop/pay']
+  const graphOf = (rate: number, extra: string[] = []): Graph => ({
+    nodes: [...names, ...extra].map((id) => ({ id, name: id.split('/')[1], namespace: id.split('/')[0] })),
+    edges: [
+      { source: 'shop/cart', target: 'data/db', rate, metric: 'bytes', query: '' },
+      { source: 'shop/web', target: 'shop/pay', rate, metric: 'bytes', query: '' },
+      ...extra.map((id) => ({ source: 'shop/cart', target: id, rate, metric: 'bytes' as const, query: '' })),
+    ],
+  })
+  const CROSS = 'shop/cart->data/db||'
+  const pathOf = (id: string) =>
+    document.querySelector(`.react-flow__edge[data-id="${id}"] .flow-edge__line`)?.getAttribute('d')
+  const OriginalWorker = globalThis.Worker
+  let requests: RouteRequest[]
+  let answer: (() => Promise<void>) | null
+
+  // The router's worker answers when the test calls answer().
+  beforeEach(() => {
+    requests = []
+    answer = null
+    vi.spyOn(FakeRouterWorker.prototype, 'postMessage').mockImplementation(function (this: FakeRouterWorker, message) {
+      const request = message as RouteRequest
+      requests.push(request)
+      answer = () => act(async () => this.onmessage?.({ data: routeEdges(request) }))
+    })
+    topology = () => ok(graphOf(1))
+  })
+  afterEach(() => {
+    Object.assign(globalThis, { Worker: OriginalWorker })
+    vi.useRealTimers()
+  })
+  const refresh = () => act(() => vi.advanceTimersByTimeAsync(REFRESH_MS))
+
+  async function openGraph() {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<App />)
+    await waitFor(() => expect(requests).toHaveLength(1))
+  }
+
+  it('shows the graph with an elbow at once, and the route when it is ready', async () => {
+    await openGraph()
+    const elbow = pathOf(CROSS)
+    const inside = pathOf('shop/web->shop/pay||')
+    expect(elbow).toBeTruthy()
+    await answer!()
+    expect(pathOf(CROSS)).toBeTruthy()
+    expect(pathOf(CROSS)).not.toBe(elbow)
+    expect(pathOf('shop/web->shop/pay||')).toBe(inside)
+  })
+
+  // Chromium leaves dots that have only just appeared on their old path.
+  it('gives an edge new traffic dots when its route replaces the elbow', async () => {
+    const dotOf = (id: string) => document.querySelector(`.react-flow__edge[data-id="${id}"] .flow-edge__traffic-dot`)
+    await openGraph()
+    const [routed, inside] = [dotOf(CROSS), dotOf('shop/web->shop/pay||')]
+    expect(routed).toBeInTheDocument()
+    await answer!()
+    expect(dotOf(CROSS)).toBeInTheDocument()
+    expect(routed).not.toBeInTheDocument()
+    expect(dotOf('shop/web->shop/pay||')).toBe(inside)
+  })
+
+  it('moves no line and routes nothing when a refresh only changes rates', async () => {
+    await openGraph()
+    await answer!()
+    const route = pathOf(CROSS)
+    topology = () => ok(graphOf(5000))
+    await refresh()
+    await waitFor(() => expect(screen.getAllByRole('row').at(-1)).toHaveTextContent('4.9 KB/s'))
+    expect(pathOf(CROSS)).toBe(route)
+    expect(requests).toHaveLength(1)
+  })
+
+  it('keeps a known route when a Workload appears, and asks only for the new edge', async () => {
+    await openGraph()
+    await answer!()
+    const route = pathOf(CROSS)
+    topology = () => ok(graphOf(1, ['new/one']))
+    await refresh()
+    await waitFor(() => expect(requests).toHaveLength(2))
+    expect(requests[1].edges.map(({ id }) => id)).toEqual(['shop/cart->new/one||'])
+    await answer!()
+    expect(pathOf(CROSS)).toBe(route)
+  })
+
+  it('routes again after a Rearrange, a collapse and a reload', async () => {
+    await openGraph()
+    await answer!()
+    const user = userEvent.setup({ delay: null })
+    await user.click(screen.getByRole('button', { name: 'Rearrange' }))
+    await waitFor(() => expect(requests).toHaveLength(2))
+    await answer!()
+    const route = pathOf(CROSS)
+
+    await user.click(screen.getByRole('button', { name: 'Collapse namespace shop' }))
+    await waitFor(() => expect(requests).toHaveLength(3))
+    await answer!()
+    await user.click(screen.getByRole('button', { name: 'Expand namespace shop' }))
+    // Its route was kept meanwhile.
+    await waitFor(() => expect(pathOf(CROSS)).toBe(route))
+
+    cleanup()
+    render(<App />)
+    await waitFor(() => expect(requests).toHaveLength(4))
+    expect(pathOf(CROSS)).not.toBe(route)
+    await answer!()
+    expect(pathOf(CROSS)).toBe(route)
+  })
+
+  it('stores no route of its own, so dragged positions keep their room', async () => {
+    await openGraph()
+    await answer!()
+    await refresh()
+    const saved = Object.keys(localStorage).filter((key) => key.startsWith('kubelynx.edgeRoutes.'))
+    expect(saved).toHaveLength(1)
+    expect(localStorage.getItem(saved[0])).toContain('shop/web->shop/pay')
+    expect(localStorage.getItem(saved[0])).not.toContain('shop/cart->data/db')
+  })
+
+  it('keeps the elbows, and no refresh warning, when the worker dies and cannot be started again', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.mocked(FakeRouterWorker.prototype.postMessage).mockImplementation(function (this: FakeRouterWorker) {
+      setTimeout(() => this.onerror?.({ message: 'out of memory' }))
+    })
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    render(<App />)
+    await waitFor(() => expect(log).toHaveBeenCalledWith('edge routing failed', new Error('out of memory')))
+    const elbow = pathOf(CROSS)
+    expect(elbow).toBeTruthy()
+
+    Object.assign(globalThis, {
+      Worker: function (url: string | URL) {
+        if (String(url).includes('edgeRouter')) throw new Error('blocked by policy')
+        return new FakeWorker()
+      },
+    })
+    topology = () => ok(graphOf(1, ['new/one']))
+    await refresh()
+    await waitFor(() => expect(log).toHaveBeenCalledWith('edge routing failed', new Error('blocked by policy')))
+    await refresh()
+    expect(graphCalls().length).toBeGreaterThanOrEqual(3)
+    expect(log).toHaveBeenCalledTimes(2)
+    expect(pathOf(CROSS)).toBe(elbow)
+    expect(pathOf('shop/cart->new/one||')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 })
 

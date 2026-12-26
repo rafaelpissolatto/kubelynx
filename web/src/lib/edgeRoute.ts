@@ -1,16 +1,17 @@
-type Point = { x: number; y: number }
+export type Point = { x: number; y: number }
 
-// An edge path ELK computed during layout (issue #39): obstacle-aware
-// orthogonal routing through bend points, rather than a client-side elbow
-// between two endpoints. `source`/`target` record where ELK placed the two
-// endpoint nodes, since the route is only valid relative to those spots.
-export type EdgeRoute = { points: Point[]; source: Point; target: Point }
+// An obstacle-aware orthogonal edge path, rather than a client-side elbow
+// between two endpoints: computed by ELK during layout (issue #39), or by our
+// own router for an edge between namespaces (`byRouter`, issue #46).
+// `source`/`target` record where the two endpoint nodes were, since the route
+// is only valid relative to those spots.
+export type EdgeRoute = { points: Point[]; source: Point; target: Point; byRouter?: true }
 
 // Movement below this (in flow units) is treated as "not moved", absorbing
 // float noise from repeated position round-trips through storage.
 const MOVE_TOLERANCE = 0.5
 
-// ELK's route stays valid as long as both endpoints moved by the same offset
+// A route stays valid as long as both endpoints moved by the same offset
 // since layout — untouched nodes, or a namespace band dragged as one block —
 // in which case it's shifted by that offset. If the endpoints moved
 // independently (a node was dragged), the route no longer connects them
@@ -25,6 +26,19 @@ export function placeRoute(route: EdgeRoute, source: Point, target: Point): Poin
 }
 
 export type Rect = { x: number; y: number; width: number; height: number }
+
+// Whether a line still ends on both boxes' borders. A box keeps its corner but
+// not its size when a refresh gives it another port badge, or takes one away.
+export function endsOnBoxes(points: Point[], source: Rect, target: Rect): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= MOVE_TOLERANCE
+  const within = (value: number, start: number, size: number) =>
+    value >= start - MOVE_TOLERANCE && value <= start + size + MOVE_TOLERANCE
+  const onBorder = ({ x, y }: Point, box: Rect) =>
+    within(x, box.x, box.width) &&
+    within(y, box.y, box.height) &&
+    (near(x, box.x) || near(x, box.x + box.width) || near(y, box.y) || near(y, box.y + box.height))
+  return onBorder(points[0], source) && onBorder(points[points.length - 1], target)
+}
 
 // Boxes a route may graze without counting as "through" them: ELK keeps
 // edges at least edgeNodeBetweenLayers away from nodes, so only a real
@@ -47,8 +61,18 @@ function segmentHitsRect(a: Point, b: Point, rect: Rect): boolean {
   )
 }
 
-export function routeCrossesAny(points: Point[], obstacles: Iterable<Rect>): boolean {
+export function routeCrossesAny(points: Point[], obstacles: Iterable<Rect>, ...except: Rect[]): boolean {
+  let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
+  for (const { x, y } of points) {
+    left = Math.min(left, x)
+    top = Math.min(top, y)
+    right = Math.max(right, x)
+    bottom = Math.max(bottom, y)
+  }
   for (const rect of obstacles) {
+    // Most boxes are nowhere near the route.
+    if (rect.x > right || rect.y > bottom || rect.x + rect.width < left || rect.y + rect.height < top) continue
+    if (except.includes(rect)) continue
     for (let i = 1; i < points.length; i++) {
       if (segmentHitsRect(points[i - 1], points[i], rect)) return true
     }
@@ -58,7 +82,9 @@ export function routeCrossesAny(points: Point[], obstacles: Iterable<Rect>): boo
 
 // Picks the first candidate route that still connects the edge's endpoints
 // at their current positions (placeRoute) and doesn't pass through any
-// other workload box. A route can go stale without its own endpoints moving
+// other workload box. One from our own router must also still end on both
+// boxes, whose sizes may have changed since. `boxes` may hold every one: the
+// edge's own two are skipped, by identity. A route can go stale without its own endpoints moving
 // — ELK computed it around neighbors that persisted positions (#43) or a
 // drag have since put somewhere else — and drawing it then would look like
 // a deliberate obstacle-aware path while cutting straight through a box.
@@ -66,13 +92,14 @@ export function routeCrossesAny(points: Point[], obstacles: Iterable<Rect>): boo
 // obstacle-unaware geometry.
 export function chooseRoute(
   candidates: EdgeRoute[],
-  source: Point,
-  target: Point,
-  obstacles: Rect[],
+  source: Rect,
+  target: Rect,
+  boxes: ReadonlyMap<string, Rect>,
 ): { index: number; points: Point[] } | null {
   for (let index = 0; index < candidates.length; index++) {
     const points = placeRoute(candidates[index], source, target)
-    if (points && !routeCrossesAny(points, obstacles)) return { index, points }
+    if (points && candidates[index].byRouter && !endsOnBoxes(points, source, target)) continue
+    if (points && !routeCrossesAny(points, boxes.values(), source, target)) return { index, points }
   }
   return null
 }

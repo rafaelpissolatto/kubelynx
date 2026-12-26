@@ -123,7 +123,7 @@ const MIN_DOT_DURATION_S = 1.2
 const BAND_GAP = 48
 const BAND_PADDING_X = 24
 const BAND_PADDING_BOTTOM = 24
-const BAND_HEADER_HEIGHT = 40
+export const BAND_HEADER_HEIGHT = 40
 
 // Log scale so a handful of a unit and a few thousand don't look identical —
 // null when there's no traffic to compare against (maxRate <= 0). Scales
@@ -204,9 +204,9 @@ function collectRoutes(layout: ElkNode, offset: { x: number; y: number }, routes
 // back when those positions *were* ELK's, still does. Without it, routing
 // silently degraded to the floating elbow on the first topology change.
 // A candidate also has to stay clear of every other workload box at its
-// final position (chooseRoute). Only edges ELK laid out (both endpoints in
-// the same ELK graph) ever have a candidate; FloatingEdge falls back to its
-// own elbow geometry for the rest.
+// final position (chooseRoute). An edge between two namespaces only ever has
+// a known route, from our own router (lib/edgeRouting.ts); without one,
+// FloatingEdge falls back to its own elbow geometry.
 function selectRoutes(
   graph: Graph,
   freshRoutes: Map<string, EdgeRoute>,
@@ -214,22 +214,20 @@ function selectRoutes(
   positions: Map<string, { x: number; y: number }>,
   sizes: Map<string, { width: number; height: number }>,
 ): Map<string, EdgeRoute> {
-  const rects: [string, Rect][] = []
+  const rects = new Map<string, Rect>()
   for (const [id, pos] of positions) {
     const size = sizes.get(id)
-    if (size) rects.push([id, { ...pos, ...size }])
+    if (size) rects.set(id, { ...pos, ...size })
   }
   const selected = new Map<string, EdgeRoute>()
   for (const flow of graph.edges) {
     const id = flowId(flow)
+    const source = rects.get(flow.source)
+    const target = rects.get(flow.target)
+    if (!source || !target) continue
     const candidates = [freshRoutes.get(id), knownRoutes.get(id)].filter((r): r is EdgeRoute => !!r)
-    const source = positions.get(flow.source)
-    const target = positions.get(flow.target)
-    if (candidates.length === 0 || !source || !target) continue
-    const obstacles = rects.flatMap(([nodeId, rect]) =>
-      nodeId === flow.source || nodeId === flow.target ? [] : [rect],
-    )
-    const chosen = chooseRoute(candidates, source, target, obstacles)
+    if (candidates.length === 0) continue
+    const chosen = chooseRoute(candidates, source, target, rects)
     if (chosen) selected.set(id, candidates[chosen.index])
   }
   // Edges outside this graph (hidden by the protocol filter, or briefly
@@ -249,8 +247,8 @@ function buildEdges(graph: Graph, routes: Map<string, EdgeRoute>): Edge[] {
     source: flow.source,
     target: flow.target,
     label: edgeLabel(flow),
-    // FloatingEdge (components/FloatingEdge.tsx) draws `data.route`, ELK's
-    // obstacle-aware path (issue #39), while it's still valid; otherwise it
+    // FloatingEdge (components/FloatingEdge.tsx) draws `data.route`, an
+    // obstacle-aware path (issues #39, #46), while it's still valid; otherwise it
     // falls back to a floating elbow computed from node geometry.
     type: 'floating',
     style: { strokeWidth: EDGE_STROKE_WIDTH },
@@ -603,7 +601,7 @@ function fitBandToMembers(members: Rect[]): Rect | null {
 
 // Same width/height layoutSwimlanes fits bands with, so a live re-fit and
 // the next full layout agree on a band's size.
-function nodeRect(node: Node): Rect {
+export function nodeRect(node: Node): Rect {
   const width = typeof node.style?.width === 'number' ? node.style.width : NODE_WIDTH
   const height = typeof node.style?.height === 'number' ? node.style.height : NODE_HEIGHT
   return { x: node.position.x, y: node.position.y, width, height }
@@ -673,7 +671,7 @@ export type LayoutResult = {
   nodes: Node<WorkloadNodeData | NamespaceBandData>[]
   edges: Edge[]
   positions: Map<string, { x: number; y: number }>
-  // The ELK route each edge was given (see selectRoutes), keyed by flowId,
+  // The route each edge was given (see selectRoutes), keyed by flowId,
   // plus known routes of edges not in this graph — the next call's
   // knownRoutes.
   routes: Map<string, EdgeRoute>
