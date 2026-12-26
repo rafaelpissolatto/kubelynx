@@ -9,7 +9,7 @@ The canonical identity of a node in KubeLynx's graph — a Kubernetes owner obje
 _Avoid_: Service — see below, a distinct and currently unobserved concept.
 
 **Service**:
-The Kubernetes API object (`Service`) that provides stable networking/load-balancing in front of a workload. Beyla's network flow metrics don't report Service identity at all — no Service name, no ClusterIP. Istio does (`destination_service_name`), and KubeLynx uses it for one thing only: to find the Workloads behind the Service when a request was rejected before a backend was picked (issue #130). The UI and docs must never label a graph node "Service"; a node is always a Workload.
+The Kubernetes API object (`Service`) that provides stable networking/load-balancing in front of a workload. Beyla's network flow metrics don't report Service identity at all — no Service name, no ClusterIP. Istio does (`destination_service_name`), and KubeLynx uses it for one thing only: to find the Workloads behind the Service when a request was rejected before a backend was picked (issue #130). The UI and docs must never label a graph node "Service"; a node is always a Workload, with one exception: the "Other namespaces" node below.
 _Avoid_: Using this term for anything KubeLynx renders — reserve it strictly for the K8s API object, which is out of scope for the graph as a node (#92 tracks whether it should become one).
 
 **Flow security** (mTLS status):
@@ -23,3 +23,15 @@ _Avoid_: "secure"/"insecure" in the UI; say mTLS / plaintext. Added to the `/api
 **Flow outcomes** (error rate):
 How a Flow's requests ended, summed per outcome class from Istio's `istio_requests_total` labels: `2xx`/`3xx`/`4xx`/`5xx` (and the rare `1xx`) from `response_code`, `grpc_error` when `grpc_response_status` is set and not `0` (OK), and `no_response` when `response_code` is `0`. A Flow's **error rate** is the per-second rate of its `5xx`, `grpc_error` and `no_response` outcomes; 4xx is not an error. Its **error %** is error rate over the Flow's rate, computed in the UI, and drawn as a *warning* or *critical* edge at configurable thresholds (default 1 % / 5 %). Only HTTP/gRPC Flows of the Istio source have outcomes; a TCP or Beyla Flow has none (absent, shown as "n/a", never 0 %). Added by issue #91 as optional `/api/topology` fields (see ADR 0002's amendment).
 _Avoid_: showing raw response codes per edge; "failure rate" for 4xx.
+
+**Team**:
+A named entry in the access rules that gives the users and identity-provider groups it lists a set of namespaces to see. It exists only in KubeLynx's configuration. Someone in several Teams sees all of their namespaces combined. Decided in ADR 0007, not built yet.
+_Avoid_: "group" for this (a group comes from the identity provider, and a Team refers to it); "tenant"; "role".
+
+**Admin**:
+A signed-in user the access rules let see every namespace, listed by user or by group. It's only about what they see: KubeLynx is read-only, so an Admin can't change anything. Decided in ADR 0007, not built yet.
+_Avoid_: Using it for the operator who installs and configures KubeLynx.
+
+**"Other namespaces" node**:
+The single node that stands in for every Workload outside a user's namespaces when access rules are on with `otherNamespaces: mask`. It keeps the user's Flows visible without naming who is on the other end. It's the one exception to "a node is always a Workload". Decided in ADR 0007, not built yet.
+_Avoid_: "external", "unknown" (the backend knows the Workload and withholds it); showing how many Workloads or namespaces it stands for.
