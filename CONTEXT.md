@@ -35,3 +35,11 @@ _Avoid_: Using it for the operator who installs and configures KubeLynx.
 **"Other namespaces" node**:
 The single node that stands in for every Workload outside a user's namespaces when access rules are on with `otherNamespaces: mask`. It keeps the user's Flows visible without naming who is on the other end. It's the one exception to "a node is always a Workload". See ADR 0007.
 _Avoid_: "external", "unknown" (the backend knows the Workload and withholds it); showing how many Workloads or namespaces it stands for.
+
+**Past view**:
+The graph as it was at one moment in the past, read from what Prometheus still holds. It doesn't refresh. See ADR 0008 (proposed).
+_Avoid_: "snapshot" (KubeLynx stores nothing); "replay".
+
+**Comparison**:
+Two graphs of the same namespaces, protocol and source at two moments, with each Flow marked *new*, *vanished* or *changed* when it differs. *Vanished* means no traffic was seen at the later moment, not that a Workload was deleted. See ADR 0008 (proposed).
+_Avoid_: "diff" in the UI; "removed" or "deleted" for a vanished Flow.
