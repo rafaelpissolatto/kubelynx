@@ -68,9 +68,12 @@ type oidcAuth struct {
 	config    OIDCConfig
 	publicURL string // scheme and host only
 	secure    bool   // publicURL is https
+	issuerTLS bool   // so is the issuer
 	client    *http.Client
 	sessions  *sessions
 	crossSite *http.CrossOriginProtection
+
+	warnUnverifiable sync.Once
 
 	mu        sync.Mutex
 	provider  *oidc.Provider
@@ -107,6 +110,7 @@ func newOIDCAuth(c OIDCConfig) (*oidcAuth, error) {
 		config:    c,
 		publicURL: public.Scheme + "://" + public.Host,
 		secure:    public.Scheme == "https",
+		issuerTLS: issuer.Scheme == "https",
 		sessions:  newSessions(c.SessionLifetime),
 		crossSite: http.NewCrossOriginProtection(),
 	}
@@ -249,7 +253,7 @@ func (a *oidcAuth) checkEndpoints(p *oidc.Provider) error {
 		if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 			return fmt.Errorf("it has no usable %s", name)
 		}
-		if u.Scheme == "http" && strings.HasPrefix(a.config.IssuerURL, "https:") {
+		if u.Scheme == "http" && a.issuerTLS {
 			return fmt.Errorf("its %s isn't https", name)
 		}
 	}
@@ -323,8 +327,13 @@ func (a *oidcAuth) user(claims map[string]json.RawMessage) (User, error) {
 	}
 	// Access rules list people by email, so whoever can put any address on
 	// their account could otherwise become an Admin.
-	if verified, ok := claims["email_verified"]; ok && a.config.UsernameClaim == "email" {
-		if s := string(verified); s != "true" && s != `"true"` {
+	if a.config.UsernameClaim == "email" {
+		verified, ok := claims["email_verified"]
+		if !ok {
+			a.warnUnverifiable.Do(func() {
+				slog.Warn("the identity provider doesn't say whether it verified email addresses: unless it does, list groups in the access rules, not people")
+			})
+		} else if s := string(verified); s != "true" && s != `"true"` {
 			return User{}, &signInError{unverified, fmt.Errorf("the identity provider hasn't verified the email address %q", user.Name)}
 		}
 	}

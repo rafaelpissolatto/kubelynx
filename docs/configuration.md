@@ -28,7 +28,7 @@ KubeLynx is configured with command-line flags. The Helm chart sets them from it
 | `-auth-oidc-client-secret-file` | none | File containing the client secret (surrounding whitespace trimmed). Re-read on every sign-in, so a rotated Secret applies without a restart. There is deliberately no literal-secret flag |
 | `-auth-oidc-public-url` | none | Address users open KubeLynx at, without a path. The redirect URI is this plus `/auth/callback` |
 | `-auth-oidc-scopes` | `openid,email,profile` | Comma-separated scopes to ask for. Dex and some others only send groups if you add `groups` |
-| `-auth-oidc-username-claim` | `email` | ID token claim that names the user in access rules |
+| `-auth-oidc-username-claim` | `email` | ID token claim that names the user in access rules. Choose one that is unique and that users can't change themselves, such as `sub` |
 | `-auth-oidc-groups-claim` | `groups` | ID token claim holding the user's groups. Empty to not read one |
 | `-auth-oidc-session-lifetime` | `8h` | How long users stay signed in. At least `1m` |
 | `-auth-oidc-ca-file` | none | PEM file with the certificate authority of a private identity provider, trusted on top of the system's. Read once, at startup |
@@ -52,7 +52,7 @@ The log says why a request was refused, and from which address: `sign-in refused
 Off by default. With `-auth-mode oidc` (`auth.mode: oidc` in the chart), KubeLynx sends users to your identity provider and back, with the authorization code flow and PKCE. [The install guide](install.md#built-in-sign-in) has a worked example and notes per provider.
 
 - **Browsers and the pod both reach the issuer URL**, at the same address.
-- **The user is one claim** of the ID token, `email` by default. If the token says that email isn't verified, sign-in is refused.
+- **The user is one claim** of the ID token, `email` by default. If the token says that email isn't verified, sign-in is refused; if it doesn't say, KubeLynx logs a warning once. No other claim is checked, so don't pick one that users can change themselves, such as a display name.
 - **Groups come from the ID token only.** Without a usable groups claim the user counts as being in no group, never as having full access.
 - **Sessions live in memory.** A pod restart signs everyone out, and so does an upgrade or a rule change. There can be 2000 at a time; after that the oldest ends.
 - **Changes in the identity provider apply at the next sign-in**, so someone removed from a group keeps their access until their session ends. Restart the pod to end every session now.

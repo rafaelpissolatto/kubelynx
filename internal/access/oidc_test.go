@@ -524,6 +524,38 @@ func TestOIDC_PrivateCA(t *testing.T) {
 	}
 }
 
+func TestOIDC_IssuerSchemeInCapitals(t *testing.T) {
+	idp := newIssuer(t, httptest.NewTLSServer)
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: idp.Certificate().Raw}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	shouting := strings.Replace(idp.URL, "https:", "HTTPS:", 1)
+	idp.discovery = map[string]string{"issuer": shouting, "token_endpoint": "http://127.0.0.1/token"}
+	app := newOIDCApp(t, shouting, func(c *OIDCConfig) { c.CAFile = ca })
+	if _, err := app.auth.discover(); err == nil || !strings.Contains(err.Error(), "token_endpoint isn't https") {
+		t.Errorf("a plain http token endpoint: %v", err)
+	}
+}
+
+func TestOIDC_WarnsOnceAboutUnverifiableEmails(t *testing.T) {
+	idp := newIssuer(t, httptest.NewServer)
+	app := newOIDCApp(t, idp.URL, nil)
+	const warning = "doesn't say whether it verified"
+	idp.claims["email_verified"] = true
+	fetch(t, browser(t), http.MethodGet, app.URL+"/auth/login")
+	if strings.Contains(app.logs.String(), warning) {
+		t.Errorf("warned about a verified email: %s", app.logs)
+	}
+	idp.claims["email_verified"] = nil
+	for range 2 {
+		fetch(t, browser(t), http.MethodGet, app.URL+"/auth/login")
+	}
+	if got := strings.Count(app.logs.String(), warning); got != 1 {
+		t.Errorf("warned %d times, want 1: %s", got, app.logs)
+	}
+}
+
 func TestOIDC_SecretRotates(t *testing.T) {
 	idp := newIssuer(t, httptest.NewServer)
 	app := newOIDCApp(t, idp.URL, nil)
@@ -540,6 +572,7 @@ func TestOIDC_SecretRotates(t *testing.T) {
 
 func TestOIDC_ClaimsToUser(t *testing.T) {
 	app := newOIDCApp(t, "https://idp.example.com", nil)
+	app.auth.warnUnverifiable.Do(func() {}) // has its own test
 	for name, tc := range map[string]struct {
 		claims string
 		groups []string
