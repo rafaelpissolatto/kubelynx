@@ -322,6 +322,8 @@ kubectl run policy-probe --rm -i --restart=Never --image=curlimages/curl:8.17.0 
 
 A `kubectl port-forward` to KubeLynx still opens the UI, but gets `401` for its data. To try all of this in the [development lab](contributing/development.md), run `make deploy-login-proxy`.
 
+The sign-in page itself belongs to your identity provider, and KubeLynx can't style it. If you run them yourself, [Dex](https://dexidp.io/docs/) and [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/configuration/overview) have settings for their pages' name and logo: `frontend` in Dex's config, and `--custom-sign-in-logo`, `--banner` and `--footer` in oauth2-proxy.
+
 ## Tuning ports
 
 To tune which TCP ports keep their own edge, or which ports count as HTTP/gRPC, set them inline. The chart writes them to a ConfigMap and mounts it for the matching flag, and the pod restarts when they change. A list you set replaces the built-in one, so include every port you want:

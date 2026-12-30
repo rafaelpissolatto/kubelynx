@@ -20,6 +20,11 @@ data:
       type: memory
     web:
       http: 0.0.0.0:5556
+    # Dex's own light pages, with KubeLynx's name, logo and icon.
+    frontend:
+      dir: /srv/dex/web
+      issuer: KubeLynx
+      logoURL: theme/logo.svg
     oauth2:
       skipApprovalScreen: true
     enablePasswordDB: true
@@ -76,9 +81,18 @@ spec:
           volumeMounts:
             - name: config
               mountPath: /etc/dex
+            - name: branding
+              mountPath: /srv/dex/web/themes/light/logo.svg
+              subPath: logo.svg
+            - name: branding
+              mountPath: /srv/dex/web/themes/light/favicon.png
+              subPath: favicon.png
       volumes:
         - name: config
           configMap: {name: dex}
+        # From logo.svg here and web/public/, by `make deploy-login-proxy`.
+        - name: branding
+          configMap: {name: dex-branding}
 
 ---
 apiVersion: v1

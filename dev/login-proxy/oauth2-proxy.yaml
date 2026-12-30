@@ -24,6 +24,8 @@ spec:
             - --scope=openid email profile groups
             - --email-domain=*
             - --skip-provider-button
+            # On its error pages, the only ones of its own that show up here.
+            - '--footer=<img src="http://localhost:5556/dex/theme/logo.svg" alt="KubeLynx" style="height: 24px">'
             # Dex would otherwise ask to approve the app on every sign-in.
             - --approval-prompt=auto
             # An expired session answers the UI's requests with 401 rather

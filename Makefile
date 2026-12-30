@@ -263,6 +263,8 @@ DEX_VERSION ?= v2.46.0
 
 deploy-login-proxy:
 	sed 's|@DEX_VERSION@|$(DEX_VERSION)|' dev/login-proxy/dex.yaml | kubectl apply -f -
+	kubectl create configmap dex-branding -n login-proxy --dry-run=client -o yaml \
+		--from-file=dev/login-proxy/logo.svg --from-file=favicon.png=web/public/icon-192.png | kubectl apply -f -
 	@kubectl get secret oauth2-proxy -n login-proxy >/dev/null 2>&1 || \
 		kubectl create secret generic oauth2-proxy -n login-proxy \
 			--from-literal=client-secret=$$(openssl rand -hex 16) \
