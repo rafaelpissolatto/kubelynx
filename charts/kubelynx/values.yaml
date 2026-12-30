@@ -138,7 +138,9 @@ auth:
     # only send groups when `groups` is added.
     scopes: [openid, email, profile]
     # -- ID token claim that names the user in access rules
-    # (`--auth-oidc-username-claim`).
+    # (`--auth-oidc-username-claim`). Choose one that is unique and that users
+    # can't change themselves, such as `sub`. Only `email` is checked for being
+    # verified.
     usernameClaim: email
     # -- ID token claim holding the user's groups
     # (`--auth-oidc-groups-claim`). Set it to `""` to not read one.
