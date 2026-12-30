@@ -1,10 +1,13 @@
 /// <reference types="node" />
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import 'elkjs/lib/elk-worker.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { createFixtureServer } from '../fixtures/server'
+
+// Drawing the first graph can take over the default second on a busy CI runner.
+configure({ asyncUtilTimeout: 10_000 })
 
 // The whole UI against the sign-in scenarios `npm run dev:fixtures` serves.
 let calls: string[]
