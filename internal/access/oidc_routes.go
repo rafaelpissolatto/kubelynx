@@ -82,6 +82,7 @@ func (a *oidcAuth) login(w http.ResponseWriter, r *http.Request) {
 	}
 	a.setCookie(w, a.loginCookie(l.State), base64.RawURLEncoding.EncodeToString(value), loginSeconds)
 	target := a.oauth(provider, "").AuthCodeURL(l.State, oidc.Nonce(l.Nonce), oauth2.S256ChallengeOption(l.Verifier))
+	// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- the provider's own endpoint; the request only fills l.Return, which goes in the cookie
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
@@ -117,6 +118,7 @@ func (a *oidcAuth) callback(w http.ResponseWriter, r *http.Request) {
 	a.endSession(r)
 	a.setCookie(w, a.sessionCookie(), a.sessions.create(user), int(a.config.SessionLifetime.Seconds()))
 	slog.InfoContext(r.Context(), "signed in", "user", user.display(), "groups", len(user.Groups))
+	// nosemgrep: go.lang.security.injection.open-redirect.open-redirect -- always this site: publicURL is configured, and safeReturn only passes a path
 	http.Redirect(w, r, a.publicURL+l.Return, http.StatusSeeOther)
 }
 
@@ -198,7 +200,10 @@ func (a *oidcAuth) loginCookie(state string) string {
 
 // setCookie deletes the cookie when maxAge is negative.
 func (a *oidcAuth) setCookie(w http.ResponseWriter, name, value string, maxAge int) {
-	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- Secure is off only for a public URL that is plain http, where the browser would drop the cookie
+	// Secure is off only for a public URL that is plain http, where browsers
+	// would drop the cookie.
+	// nosemgrep: go.lang.security.audit.net.cookie-missing-secure.cookie-missing-secure -- see above
+	http.SetCookie(w, &http.Cookie{ // #nosec G124 -- see above
 		Name:     name,
 		Value:    value,
 		Path:     "/",
