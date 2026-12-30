@@ -2,9 +2,7 @@ package topology_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -20,27 +18,15 @@ import (
 // count() vector; everything else gets an empty vector.
 func newFakeCountAPI(t *testing.T, present ...string) promv1.API {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parsing form: %v", err)
-		}
-		query := r.FormValue("query")
-		w.Header().Set("Content-Type", "application/json")
+	api, _ := newFakeProm(t, func(_ *http.Request, query string) fakeResponse {
 		for _, metric := range present {
 			if strings.Contains(query, metric) {
-				fmt.Fprint(w, `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"1"]}]}}`)
-				return
+				return fakeResponse{body: `{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"1"]}]}}`}
 			}
 		}
-		fmt.Fprint(w, `{"status":"success","data":{"resultType":"vector","result":[]}}`)
-	}))
-	t.Cleanup(srv.Close)
-
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	return promv1.NewAPI(client)
+		return fakeResponse{body: `{"status":"success","data":{"resultType":"vector","result":[]}}`}
+	})
+	return api
 }
 
 func TestListSources_BothPresent(t *testing.T) {

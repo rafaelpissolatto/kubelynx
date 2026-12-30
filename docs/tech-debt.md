@@ -22,9 +22,5 @@ Behind Thanos or another multi-cluster setup, `max by (namespace, owner_name, ow
 `fillOwnerKinds` logs `owner-kind lookup matched no workload` at debug level, for the `honor_labels` case. KubeLynx has no `-log-level` flag, so slog stays at info and nobody can see that message.
 **Revisit when:** the next debug-only diagnostic is added, or someone has trouble finding a missing-kind problem. A `-log-level` flag plus a chart value would fix it.
 
-### Shared fake-Prometheus test helper
-`ownerkind_test.go` has its own `newOwnerKindAPI` because it answers the flow query and the lookup differently. `topology_test.go` has `newFakeAPI` plus several inline `httptest` servers that capture the query. One helper that takes a per-query handler could replace all of them.
-**Revisit when:** the next test needs another variant.
-
 ### Empty namespace in the lookup regex
 A node with an empty `Namespace` would add an empty alternative to the lookup's regex (`a||b`). It can't happen today, because both sources' `mapSample` drop samples without a namespace. It's noted here in case a future source maps nodes differently.

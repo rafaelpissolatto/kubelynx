@@ -2,9 +2,7 @@ package topology_test
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -14,20 +12,21 @@ import (
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
+// newFakeAPI returns a fake Prometheus that gives every query the same answer.
 func newFakeAPI(t *testing.T, body string, status int) promv1.API {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		fmt.Fprint(w, body)
-	}))
-	t.Cleanup(srv.Close)
+	api, _ := newFakeProm(t, func(*http.Request, string) fakeResponse {
+		return fakeResponse{status: status, body: body}
+	})
+	return api
+}
 
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	return promv1.NewAPI(client)
+// newEmptyResultAPI is for tests that only look at the query sent.
+func newEmptyResultAPI(t *testing.T) (promv1.API, *fakeProm) {
+	t.Helper()
+	return newFakeProm(t, func(*http.Request, string) fakeResponse {
+		return fakeResponse{body: emptyResult}
+	})
 }
 
 const fullAttributeResult = `{
@@ -191,25 +190,12 @@ func TestBuildTopology_PrometheusUnreachable(t *testing.T) {
 }
 
 func TestBuildTopology_AllNamespaces_OmitsNamespaceFilter(t *testing.T) {
-	var gotQuery string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parsing form: %v", err)
-		}
-		gotQuery = r.FormValue("query")
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, emptyResult)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	api := promv1.NewAPI(client)
+	api, fake := newEmptyResultAPI(t)
 
 	if _, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
+	gotQuery := fake.last()
 
 	if strings.Contains(gotQuery, "k8s_src_namespace=") || strings.Contains(gotQuery, "k8s_dst_namespace=") {
 		t.Errorf("query %q filters by namespace, want unfiltered for %q", gotQuery, topology.AllNamespaces)
@@ -229,25 +215,12 @@ func TestBuildTopology_AllNamespaces_ReturnsWorkloadsAcrossNamespaces(t *testing
 }
 
 func TestBuildTopology_MultipleNamespaces_MatchesAny(t *testing.T) {
-	var gotQuery string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parsing form: %v", err)
-		}
-		gotQuery = r.FormValue("query")
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, emptyResult)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	api := promv1.NewAPI(client)
+	api, fake := newEmptyResultAPI(t)
 
 	if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-frontend", "demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
+	gotQuery := fake.last()
 
 	if !strings.Contains(gotQuery, `k8s_src_namespace=~"demo-frontend|demo-backend"`) {
 		t.Errorf("query %q does not match on either requested namespace via src", gotQuery)
@@ -270,25 +243,12 @@ func TestBuildTopology_MultipleNamespaces_ReturnsWorkloadsFromEither(t *testing.
 }
 
 func TestBuildTopology_NamespaceWithRegexMetacharacters_IsEscaped(t *testing.T) {
-	var gotQuery string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parsing form: %v", err)
-		}
-		gotQuery = r.FormValue("query")
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, emptyResult)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	api := promv1.NewAPI(client)
+	api, fake := newEmptyResultAPI(t)
 
 	if _, err := topology.BuildTopology(context.Background(), api, []string{"weird.ns", "another+ns"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
+	gotQuery := fake.last()
 
 	// regexp.QuoteMeta escapes "." to `\.`; embedding that in the PromQL
 	// query text via %q escapes the backslash again, so the wire text
@@ -300,25 +260,12 @@ func TestBuildTopology_NamespaceWithRegexMetacharacters_IsEscaped(t *testing.T) 
 }
 
 func TestBuildTopology_ExcludesResponseDirection(t *testing.T) {
-	var gotQuery string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parsing form: %v", err)
-		}
-		gotQuery = r.FormValue("query")
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, emptyResult)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	api := promv1.NewAPI(client)
+	api, fake := newEmptyResultAPI(t)
 
 	if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
+	gotQuery := fake.last()
 
 	if !strings.Contains(gotQuery, `direction!="response"`) {
 		t.Errorf("query %q does not exclude response-direction series", gotQuery)
@@ -340,25 +287,12 @@ func TestBuildTopology_Istio_ProtocolFilter_ScopesQuery(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var gotQuery string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if err := r.ParseForm(); err != nil {
-					t.Fatalf("parsing form: %v", err)
-				}
-				gotQuery = r.FormValue("query")
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, emptyResult)
-			}))
-			t.Cleanup(srv.Close)
-			client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-			if err != nil {
-				t.Fatalf("creating prometheus client: %v", err)
-			}
-			api := promv1.NewAPI(client)
+			api, fake := newEmptyResultAPI(t)
 
 			if _, err := topology.BuildTopology(context.Background(), api, []string{"mesh-backend"}, tt.protocol, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope()); err != nil {
 				t.Fatalf("BuildTopology: %v", err)
 			}
+			gotQuery := fake.last()
 
 			for _, want := range tt.want {
 				if !strings.Contains(gotQuery, want) {
@@ -378,25 +312,12 @@ func TestBuildTopology_Istio_ProtocolFilter_ScopesQuery(t *testing.T) {
 }
 
 func TestBuildTopology_Istio_AllNamespaces_OmitsNamespaceFilter(t *testing.T) {
-	var gotQuery string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parsing form: %v", err)
-		}
-		gotQuery = r.FormValue("query")
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, emptyResult)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	api := promv1.NewAPI(client)
+	api, fake := newEmptyResultAPI(t)
 
 	if _, err := topology.BuildTopology(context.Background(), api, []string{topology.AllNamespaces}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceIstio, topology.FullScope()); err != nil {
 		t.Fatalf("BuildTopology: %v", err)
 	}
+	gotQuery := fake.last()
 
 	if strings.Contains(gotQuery, "source_workload_namespace=") || strings.Contains(gotQuery, "destination_workload_namespace=") {
 		t.Errorf("query %q filters by namespace, want unfiltered for %q", gotQuery, topology.AllNamespaces)
@@ -419,25 +340,12 @@ func TestBuildTopology_ProtocolFilter_ScopesQuery(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var gotQuery string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if err := r.ParseForm(); err != nil {
-					t.Fatalf("parsing form: %v", err)
-				}
-				gotQuery = r.FormValue("query")
-				w.Header().Set("Content-Type", "application/json")
-				fmt.Fprint(w, emptyResult)
-			}))
-			t.Cleanup(srv.Close)
-			client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-			if err != nil {
-				t.Fatalf("creating prometheus client: %v", err)
-			}
-			api := promv1.NewAPI(client)
+			api, fake := newEmptyResultAPI(t)
 
 			if _, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, tt.protocol, classes, topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope()); err != nil {
 				t.Fatalf("BuildTopology: %v", err)
 			}
+			gotQuery := fake.last()
 
 			for _, want := range tt.want {
 				if !strings.Contains(gotQuery, want) {

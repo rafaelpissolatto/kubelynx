@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/http/httptest"
 	"sync"
 	"testing"
 	"time"
 
-	promapi "github.com/prometheus/client_golang/api"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
@@ -24,12 +22,6 @@ func countBody(n int) string {
 	return fmt.Sprintf(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1700000000,"%d"]}]}}`, n)
 }
 
-// fakeResponse is one canned Prometheus reply; status 0 means 200.
-type fakeResponse struct {
-	status int
-	body   string
-}
-
 // newSequenceAPI returns a fake Prometheus that serves responses in order,
 // repeating the last one once the sequence is exhausted.
 func newSequenceAPI(t *testing.T, responses ...fakeResponse) promv1.API {
@@ -38,24 +30,14 @@ func newSequenceAPI(t *testing.T, responses ...fakeResponse) promv1.API {
 		mu sync.Mutex
 		i  int
 	)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	api, _ := newFakeProm(t, func(*http.Request, string) fakeResponse {
 		mu.Lock()
+		defer mu.Unlock()
 		resp := responses[min(i, len(responses)-1)]
 		i++
-		mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		if resp.status != 0 {
-			w.WriteHeader(resp.status)
-		}
-		fmt.Fprint(w, resp.body)
-	}))
-	t.Cleanup(srv.Close)
-
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	return promv1.NewAPI(client)
+		return resp
+	})
+	return api
 }
 
 type logRecord struct {

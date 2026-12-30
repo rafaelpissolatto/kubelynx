@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -23,37 +21,26 @@ import (
 
 // newLabelValuesAPI returns a fake Prometheus whose label_values requests
 // are answered by handle, which gets each as "<match[]> <label>".
-func newLabelValuesAPI(t *testing.T, handle func(w http.ResponseWriter, r *http.Request, query string)) promv1.API {
+func newLabelValuesAPI(t *testing.T, handle func(r *http.Request, query string) fakeResponse) promv1.API {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Errorf("parsing form: %v", err)
-		}
-		label := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/label/"), "/values")
-		w.Header().Set("Content-Type", "application/json")
-		handle(w, r, r.Form.Get("match[]")+" "+label)
-	}))
-	t.Cleanup(srv.Close)
-
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	return promv1.NewAPI(client)
+	api, _ := newFakeProm(t, handle)
+	return api
 }
 
 // newFakeLabelValuesAPI answers from values, keyed as in newLabelValuesAPI.
 // Anything else is empty, as Prometheus answers for a metric it doesn't have.
 func newFakeLabelValuesAPI(t *testing.T, values map[string][]string) promv1.API {
 	t.Helper()
-	return newLabelValuesAPI(t, func(w http.ResponseWriter, _ *http.Request, query string) {
+	return newLabelValuesAPI(t, func(_ *http.Request, query string) fakeResponse {
 		data := values[query]
 		if data == nil {
 			data = []string{}
 		}
-		if err := json.NewEncoder(w).Encode(map[string]any{"status": "success", "data": data}); err != nil {
+		body, err := json.Marshal(map[string]any{"status": "success", "data": data})
+		if err != nil {
 			t.Errorf("encoding response: %v", err)
 		}
+		return fakeResponse{body: string(body)}
 	})
 }
 
@@ -102,24 +89,25 @@ func TestListNamespaces(t *testing.T) {
 // the mesh long ago, and cost more.
 func TestListNamespaces_BoundsIstioLookback(t *testing.T) {
 	var bounded atomic.Int32
-	api := newLabelValuesAPI(t, func(w http.ResponseWriter, r *http.Request, query string) {
-		fmt.Fprint(w, `{"status":"success","data":[]}`)
+	api := newLabelValuesAPI(t, func(r *http.Request, query string) fakeResponse {
+		resp := fakeResponse{body: `{"status":"success","data":[]}`}
 		start := r.Form.Get("start")
 		if strings.HasPrefix(query, "beyla_") {
 			if start != "" {
 				t.Errorf("%s: start = %q, want none", query, start)
 			}
-			return
+			return resp
 		}
 		bounded.Add(1)
 		seconds, err := strconv.ParseFloat(start, 64)
 		if err != nil {
 			t.Errorf("%s: start = %q, want a timestamp", query, start)
-			return
+			return resp
 		}
 		if age := time.Since(time.UnixMilli(int64(seconds * 1000))); age < 14*time.Minute || age > 16*time.Minute {
 			t.Errorf("%s: start is %v ago, want 15m", query, age)
 		}
+		return resp
 	})
 	if _, err := topology.ListNamespaces(context.Background(), api, topology.FullScope()); err != nil {
 		t.Fatalf("ListNamespaces: %v", err)
@@ -142,14 +130,13 @@ func TestListNamespaces_OneLookupFailing(t *testing.T) {
 		`istio_requests_total{destination_workload=~"|unknown"} destination_service_namespace`,
 	} {
 		t.Run(failing, func(t *testing.T) {
-			api := newLabelValuesAPI(t, func(w http.ResponseWriter, r *http.Request, query string) {
+			api := newLabelValuesAPI(t, func(r *http.Request, query string) fakeResponse {
 				if query == failing {
-					w.WriteHeader(http.StatusInternalServerError)
-					fmt.Fprint(w, `{"status":"error","errorType":"internal","error":"boom"}`)
-					return
+					return fakeResponse{status: http.StatusInternalServerError, body: `{"status":"error","errorType":"internal","error":"boom"}`}
 				}
 				// The others end only when they are cancelled.
 				<-r.Context().Done()
+				return fakeResponse{}
 			})
 			start := time.Now()
 			_, err := topology.ListNamespaces(context.Background(), api, topology.FullScope())
@@ -165,12 +152,12 @@ func TestListNamespaces_OneLookupFailing(t *testing.T) {
 
 func TestListNamespaces_HangingLookupTimesOut(t *testing.T) {
 	topology.SetNamespacesTimeout(t, 50*time.Millisecond)
-	api := newLabelValuesAPI(t, func(w http.ResponseWriter, r *http.Request, query string) {
+	api := newLabelValuesAPI(t, func(r *http.Request, query string) fakeResponse {
 		if strings.HasPrefix(query, "istio_tcp_") {
 			<-r.Context().Done()
-			return
+			return fakeResponse{}
 		}
-		fmt.Fprint(w, `{"status":"success","data":["demo"]}`)
+		return fakeResponse{body: `{"status":"success","data":["demo"]}`}
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -185,14 +172,15 @@ func TestListNamespaces_RunsLookupsTogether(t *testing.T) {
 	topology.SetNamespacesTimeout(t, 2*time.Second)
 	var waiting atomic.Int32
 	all := make(chan struct{})
-	api := newLabelValuesAPI(t, func(w http.ResponseWriter, r *http.Request, _ string) {
+	api := newLabelValuesAPI(t, func(r *http.Request, _ string) fakeResponse {
 		if waiting.Add(1) == 7 {
 			close(all)
 		}
 		select {
 		case <-all:
-			fmt.Fprint(w, `{"status":"success","data":["demo"]}`)
+			return fakeResponse{body: `{"status":"success","data":["demo"]}`}
 		case <-r.Context().Done():
+			return fakeResponse{}
 		}
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
