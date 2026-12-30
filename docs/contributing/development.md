@@ -58,6 +58,10 @@ To work on the UI without a cluster or backend, run `cd web && npm run dev:fixtu
 | `make image` | Builds the `kubelynx:dev` container image |
 | `make deploy-kubelynx` | Builds the image, loads it into kind and installs the Helm chart into the `kubelynx` namespace |
 | `make port-kubelynx` | Port-forwards the in-cluster KubeLynx to `localhost:8080` |
+| `make deploy-login-proxy` | After `make deploy-kubelynx`: puts Dex and oauth2-proxy in front of it, with sign-in and access rules on (`dev/login-proxy/`). `kubelynx.localhost` stops working meanwhile, since only oauth2-proxy may connect |
+| `make port-login-proxy` | Port-forwards both, for signing in at `http://localhost:4180` as `admin@`, `backend@` or `nobody@example.com` (password `password`) |
+| `make test-login-proxy` | Fails if any other pod can reach KubeLynx |
+| `make remove-login-proxy` | Removes it, and turns sign-in off again |
 | `make lint-chart` | Runs `helm lint` on the chart, plus the chart checks in `dev/scripts/check-chart.sh` |
 | `make chart-docs` | Regenerates the chart's values reference (`charts/kubelynx/README.md`) with helm-docs |
 | `make check-chart-docs` | Fails if that reference is out of date (run in CI) |

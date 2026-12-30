@@ -35,17 +35,19 @@ func TestResolve(t *testing.T) {
 		limited         bool
 		allowed, denied []string
 	}{
-		{"admin by group", User{"ana", []string{"x", "platform-team"}}, nil, false, []string{"payments", "anything"}, nil},
-		{"admin by name", User{"root@example.com", nil}, nil, false, []string{"anything"}, nil},
-		{"admin who is also in a team", User{"ana", []string{"orders-devs", "platform-team"}}, []string{"orders"}, false, []string{"anything"}, nil},
-		{"team by group", User{"bo", []string{"payments-devs"}}, []string{"payments"}, true,
+		{"admin by group", User{Name: "ana", Groups: []string{"x", "platform-team"}}, nil, false, []string{"payments", "anything"}, nil},
+		{"admin by name", User{Name: "root@example.com"}, nil, false, []string{"anything"}, nil},
+		{"admin who is also in a team", User{Name: "ana", Groups: []string{"orders-devs", "platform-team"}}, []string{"orders"}, false, []string{"anything"}, nil},
+		{"team by group", User{Name: "bo", Groups: []string{"payments-devs"}}, []string{"payments"}, true,
 			[]string{"payments", "payments-eu"}, []string{"orders", "demo", "xpayments-eu", "paymentsx", "all", ""}},
-		{"team by name", User{"contractor@example.com", nil}, []string{"payments"}, true, []string{"payments"}, []string{"orders"}},
-		{"two teams combine", User{"cy", []string{"orders-devs", "payments-devs"}}, []string{"payments", "orders"}, true,
+		{"team by name", User{Name: "contractor@example.com"}, []string{"payments"}, true, []string{"payments"}, []string{"orders"}},
+		{"two teams combine", User{Name: "cy", Groups: []string{"orders-devs", "payments-devs"}}, []string{"payments", "orders"}, true,
 			[]string{"payments", "payments-eu", "orders"}, []string{"demo"}},
-		{"no team gets the defaults", User{"di", []string{"other"}}, nil, true, []string{"demo"}, []string{"payments", "orders"}},
-		{"a group's name isn't a user's", User{"platform-team", nil}, nil, true, nil, []string{"payments"}},
-		{"a user's name isn't a group's", User{"eve", []string{"root@example.com"}}, nil, true, nil, []string{"payments"}},
+		{"team by email", User{Name: "7f3a", Email: "contractor@example.com"}, []string{"payments"}, true, []string{"payments"}, []string{"orders"}},
+		{"an email isn't a group's name", User{Name: "7f3a", Email: "platform-team"}, nil, true, nil, []string{"payments"}},
+		{"no team gets the defaults", User{Name: "di", Groups: []string{"other"}}, nil, true, []string{"demo"}, []string{"payments", "orders"}},
+		{"a group's name isn't a user's", User{Name: "platform-team"}, nil, true, nil, []string{"payments"}},
+		{"a user's name isn't a group's", User{Name: "eve", Groups: []string{"root@example.com"}}, nil, true, nil, []string{"payments"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			scope, teams := rules.resolve(tc.user)

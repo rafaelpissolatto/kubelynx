@@ -1,0 +1,17 @@
+# KubeLynx behind the lab's oauth2-proxy. dex.yaml's users see:
+#   admin@example.com    everything
+#   backend@example.com  the backend namespaces; other traffic is masked
+#   nobody@example.com   nothing
+auth:
+  mode: proxy
+  proxy:
+    # kind's pod range. network-policy.yaml narrows it to oauth2-proxy.
+    trustedProxies: ["10.244.0.0/16"]
+  access:
+    enabled: true
+    admins:
+      groups: [platform-team]
+    teams:
+      - name: backend
+        groups: [backend-devs]
+        namespaces: [demo-backend, "mesh-b*"]

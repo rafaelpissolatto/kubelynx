@@ -18,14 +18,29 @@ KubeLynx is configured with command-line flags. The Helm chart sets them from it
 | `-prometheus-basic-auth-password-file` | none | File containing the Basic-auth password (surrounding whitespace trimmed). Re-read on every request, so a rotated Secret applies without a restart. Requires `-prometheus-basic-auth-username`. There is deliberately no literal-password flag. |
 | `-protocol-ports-file` | built-in defaults | JSON file overriding the HTTP/gRPC port classification, e.g. `{"http":["8081"],"grpc":["50052"]}` |
 | `-tcp-port-allowlist-file` | built-in defaults | JSON file overriding the TCP known-ports allowlist, e.g. `{"tcp":["80","443","8080"]}` |
-| `-auth-mode` | `none` | How users sign in. Only `none` (no sign-in) is available so far |
+| `-auth-mode` | `none` | How users sign in. `none`: no sign-in, so anyone who can reach KubeLynx sees everything. `proxy`: a login proxy says who the user is, see [Sign-in through a login proxy](#sign-in-through-a-login-proxy) |
+| `-auth-trusted-proxies` | none | Comma-separated CIDRs the login proxy connects from, e.g. `10.0.0.5/32`. Required with `-auth-mode proxy` |
+| `-auth-user-header` | `X-Forwarded-User` | Header holding the user's name, with `-auth-mode proxy` |
+| `-auth-email-header` | `X-Forwarded-Email` | Header holding the user's email. Empty to not read one |
+| `-auth-groups-header` | `X-Forwarded-Groups` | Header holding the user's groups, comma-separated. Empty to not read one |
 | `-access-rules-file` | none | JSON file with the [access rules](#access-rules). Omit to leave them off. Refused at startup when `-auth-mode` is `none` |
+
+## Sign-in through a login proxy
+
+Off by default. With `-auth-mode proxy` (`auth.mode: proxy` in the chart), KubeLynx reads the user from headers that a login proxy such as oauth2-proxy adds. [The install guide](install.md#sign-in-and-team-access) has a worked example.
+
+- **Only trusted addresses count.** A request to `/api/` from anywhere else gets `401`, whatever its headers say. KubeLynx compares the connection's own address, never `X-Forwarded-For`.
+- **Anyone who can connect from a trusted address can claim to be any user**, admins included. Always add a NetworkPolicy that lets only the proxy in.
+- **The proxy must set or remove every header KubeLynx reads.** A header it leaves alone is whatever the client typed. If yours doesn't send an email or groups, set that header's name to empty.
+- **No user header is a `401`,** and so is a repeated user, email or groups header.
+- **Groups are split at commas.** A group whose own name contains a comma counts as several groups, so don't let users name groups freely in the identity provider.
+- **The UI's files and `/healthz` stay open.** They hold no cluster data.
+
+The log says why a request was refused, and from which address: `sign-in refused reason="the connection isn't from a trusted proxy" remote_addr=…`.
 
 ## Access rules
 
-> Not usable yet: the rules need a sign-in mode, and none is built so far (#157, #158). The chart has no values for them until then.
-
-The rules say which namespaces each team may see. Admins see all of them.
+Off by default, and they need a sign-in mode. The rules say which namespaces each team may see. Admins see all of them. In the chart, set `auth.access.enabled: true` and the same keys under `auth.access`; the pod restarts when they change.
 
 ```json
 {
@@ -43,7 +58,7 @@ The rules say which namespaces each team may see. Admins see all of them.
 }
 ```
 
-- **A user matches** by name or by any of their groups. Someone in several teams sees all of their namespaces combined.
+- **A user matches** by name, by email, or by any of their groups. oauth2-proxy's user name is often an opaque ID, so list people by email. Someone in several teams sees all of their namespaces combined.
 - **`namespaces`** takes exact names, or a prefix ending in `*`. `payments-*` matches `payments-eu`, but not `payments`. `*` on its own is refused: list people who should see everything under `admins`.
 - **`defaultNamespaces`** is what a signed-in user in no team sees. Empty means nothing.
 - **`otherNamespaces`** is what a team sees when its traffic leaves its namespaces. `mask` (default) shows one "Other namespaces" node; `show` keeps the real name.

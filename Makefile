@@ -51,7 +51,8 @@ HTTPS_SUFFIX = $(if $(filter 443,$(GATEWAY_HTTPS_PORT)),,:$(GATEWAY_HTTPS_PORT))
         deploy-gateway-api deploy-istio demo-mesh mesh-fault istio-charts \
         certs deploy-gateway trust-ca-windows trust-ca-wsl trust-ca-macos \
         port-prometheus port-grafana grafana-password logs-beyla clean all \
-        image kind-load deploy-kubelynx port-kubelynx lint-chart chart-docs check-chart-docs \
+        image kind-load deploy-kubelynx port-kubelynx deploy-login-proxy port-login-proxy \
+        test-login-proxy remove-login-proxy lint-chart chart-docs check-chart-docs \
         scan scan-tools scan-suppressions scan-govulncheck scan-deps scan-gosec \
         scan-sast scan-secrets scan-image lint-workflows
 
@@ -252,6 +253,51 @@ deploy-kubelynx: image kind-load
 
 port-kubelynx:
 	kubectl port-forward -n $(KUBELYNX_NAMESPACE) svc/kubelynx 8080:80
+
+# --- Sign-in through a login proxy (dev/login-proxy/) ---
+# Puts Dex and oauth2-proxy in front of the KubeLynx that deploy-kubelynx
+# installed, with sign-in and access rules on. Browsers reach both on
+# localhost, through port-login-proxy.
+OAUTH2_PROXY_VERSION ?= v7.15.6
+DEX_VERSION ?= v2.46.0
+
+deploy-login-proxy:
+	sed 's|@DEX_VERSION@|$(DEX_VERSION)|' dev/login-proxy/dex.yaml | kubectl apply -f -
+	@kubectl get secret oauth2-proxy -n login-proxy >/dev/null 2>&1 || \
+		kubectl create secret generic oauth2-proxy -n login-proxy \
+			--from-literal=client-secret=$$(openssl rand -hex 16) \
+			--from-literal=cookie-secret=$$(openssl rand -hex 16)
+	sed -e 's|@OAUTH2_PROXY_VERSION@|$(OAUTH2_PROXY_VERSION)|' -e 's|@KUBELYNX_NAMESPACE@|$(KUBELYNX_NAMESPACE)|' \
+		dev/login-proxy/oauth2-proxy.yaml | kubectl apply -f -
+	kubectl apply -n $(KUBELYNX_NAMESPACE) -f dev/login-proxy/network-policy.yaml
+	helm upgrade kubelynx charts/kubelynx --namespace $(KUBELYNX_NAMESPACE) --reset-then-reuse-values \
+		--values dev/login-proxy/kubelynx-values.yaml --wait --timeout 2m
+	kubectl wait --for=condition=available deployment --all -n login-proxy --timeout=2m
+	@echo "Run make port-login-proxy, then open http://localhost:4180 (users in dev/login-proxy/dex.yaml, password: password)"
+
+port-login-proxy:
+	@trap 'kill 0' EXIT; \
+	kubectl port-forward -n login-proxy svc/dex 5556:5556 & \
+	kubectl port-forward -n login-proxy svc/oauth2-proxy 4180:4180 & \
+	wait
+
+# Fails if a pod other than oauth2-proxy gets an answer from KubeLynx, which
+# means the cluster's network plugin doesn't enforce NetworkPolicies. The
+# probe first reaches Dex, so that a pod with no network can't pass.
+test-login-proxy:
+	@kubectl delete pod policy-probe -n login-proxy --ignore-not-found >/dev/null
+	@kubectl run policy-probe -n login-proxy --rm -i --quiet --restart=Never --image=curlimages/curl:8.17.0 --command -- sh -c '\
+		curl -sf -m 10 -o /dev/null http://dex.login-proxy.svc:5556/dex/healthz || { echo "FAIL: the probe pod has no network"; exit 1; }; \
+		code=$$(curl -s -m 5 -o /dev/null -w "%{http_code}" http://kubelynx.$(KUBELYNX_NAMESPACE).svc/healthz); \
+		if [ "$$code" = 000 ]; then echo "PASS: only oauth2-proxy reaches KubeLynx"; \
+		else echo "FAIL: another pod reached KubeLynx (HTTP $$code), so it could claim to be an admin"; exit 1; fi'
+
+# KubeLynx goes back to no sign-in.
+remove-login-proxy:
+	kubectl delete namespace login-proxy --ignore-not-found
+	kubectl delete -n $(KUBELYNX_NAMESPACE) -f dev/login-proxy/network-policy.yaml --ignore-not-found
+	helm upgrade kubelynx charts/kubelynx --namespace $(KUBELYNX_NAMESPACE) --reuse-values \
+		--set auth.mode=none --set auth.access.enabled=false --wait --timeout 2m
 
 lint-chart:
 	@# A checkout's chart needs image.tag (see kubelynx.image); any tag lints.

@@ -67,7 +67,7 @@ KubeLynx needs a Prometheus that holds Beyla's or Istio's traffic metrics. Start
 
 Then check that [it's working](docs/install.md#is-it-working).
 
-KubeLynx has **no authentication of its own**. Keep it behind a port-forward, or put it behind your ingress auth before exposing it. For port tuning and every chart value, see [docs/install.md](docs/install.md).
+KubeLynx has **no sign-in by default**. Keep it behind a port-forward, or put it behind your ingress auth before exposing it. It can also take users from a login proxy and [limit each team to its namespaces](docs/install.md#sign-in-and-team-access). For port tuning and every chart value, see [docs/install.md](docs/install.md).
 
 ## Try it locally
 

@@ -2,7 +2,7 @@
 
 The backend serves JSON under `/api/`, plus `/healthz` and the embedded UI at `/`. Every endpoint is documented as `GET` (handlers don't check the method) and needs no authentication by default, see [security.md](security.md). An endpoint that needs Prometheus returns `502 failed to query prometheus` when Prometheus fails, and the UI shows "Prometheus unreachable".
 
-**With sign-in on**, every `/api/` request without a user returns `401`, and responses carry `Cache-Control: no-store`. **With access rules on too**, a limited user gets only their namespaces, as noted per endpoint. No sign-in mode is built yet (#157, #158), so neither can happen today.
+**With sign-in on**, every `/api/` request without a user returns `401`, and responses carry `Cache-Control: no-store`. **With access rules on too**, a limited user gets only their namespaces, as noted per endpoint. Both are off by default, see [configuration.md](../configuration.md#sign-in-through-a-login-proxy).
 
 ## `GET /api/topology`
 
@@ -90,7 +90,7 @@ Operator settings the UI needs ([ADR 0004](../adr/0004-runtime-config-endpoint.m
 
 ## `GET /api/me`
 
-The sign-in mode and who the user is. `limited` means access rules leave some namespaces out. With sign-in off:
+The sign-in mode and who the user is: their email if the login proxy sends one, otherwise their name. `limited` means access rules leave some namespaces out. With sign-in off:
 
 ```json
 {"mode": "none", "user": "", "limited": false, "teams": []}

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/rafaelpissolatto/kubelynx/internal/access"
@@ -35,7 +36,11 @@ func main() {
 		errorWarnPercent          = flag.Float64("error-warn-percent", 1, "error percentage (5xx, failed gRPC calls and missing responses, as a share of the request rate) at or above which the UI marks an Istio HTTP/gRPC edge as a warning; served to the frontend via /api/config; must be above 0 and at most -error-critical-percent")
 		errorCriticalPercent      = flag.Float64("error-critical-percent", 5, "error percentage at or above which the UI marks an Istio HTTP/gRPC edge as critical; served to the frontend via /api/config; at most 100")
 		flowSeriesBudget          = flag.Int("flow-series-budget", 1000, "log a warning when beyla_network_flow_bytes_total holds more than this many series, the sign that the recommended Beyla cardinality profile isn't applied (see docs/operations/beyla-cardinality.md); checked at startup and every 5m, logged only when the count crosses the budget; 0 disables the check")
-		authMode                  = flag.String("auth-mode", access.ModeNone, "how users sign in; only \"none\" (no sign-in) is available so far")
+		authMode                  = flag.String("auth-mode", access.ModeNone, "how users sign in: \"none\" (no sign-in: anyone who can reach KubeLynx sees everything) or \"proxy\" (a login proxy in front of KubeLynx says who the user is, in request headers)")
+		authTrustedProxies        = flag.String("auth-trusted-proxies", "", "comma-separated CIDRs the login proxy connects from, e.g. 10.0.0.5/32; required by -auth-mode proxy. Anyone who can connect from one of them can claim to be any user, so keep it narrow and pair it with a NetworkPolicy")
+		authUserHeader            = flag.String("auth-user-header", access.DefaultUserHeader, "header holding the user's name, with -auth-mode proxy")
+		authEmailHeader           = flag.String("auth-email-header", access.DefaultEmailHeader, "header holding the user's email, with -auth-mode proxy; empty to not read one")
+		authGroupsHeader          = flag.String("auth-groups-header", access.DefaultGroupsHeader, "header holding the user's groups, comma-separated, with -auth-mode proxy; empty to not read one")
 		accessRulesFile           = flag.String("access-rules-file", "", "path to a JSON file saying which namespaces each team may see and who sees everything (see docs/configuration.md); needs an -auth-mode other than \"none\"; omit to leave access rules off")
 	)
 	flag.Parse()
@@ -88,9 +93,20 @@ func main() {
 		slog.Error("loading access rules", "error", err)
 		os.Exit(1)
 	}
-	// No sign-in mode is built yet (#157, #158), so there is no
-	// authenticator to pass and only "none" is accepted.
-	gate, err := access.NewGate(*authMode, nil, accessRules)
+	authenticator, err := access.NewAuthenticator(*authMode, access.ProxyConfig{
+		TrustedProxies: splitList(*authTrustedProxies),
+		UserHeader:     *authUserHeader,
+		EmailHeader:    *authEmailHeader,
+		GroupsHeader:   *authGroupsHeader,
+	})
+	if err != nil {
+		slog.Error("invalid sign-in configuration", "auth_mode", *authMode, "error", err)
+		os.Exit(1)
+	}
+	if *authMode == access.ModeNone && *authTrustedProxies != "" {
+		slog.Warn("trusted proxies are set but sign-in is off: anyone who can reach KubeLynx sees everything", "auth_mode", *authMode)
+	}
+	gate, err := access.NewGate(*authMode, authenticator, accessRules)
 	if err != nil {
 		slog.Error("invalid access configuration", "error", err)
 		os.Exit(1)
@@ -115,7 +131,7 @@ func main() {
 
 	slog.Info("kubelynx listening", "addr", *listenAddr, "prometheus", prom.RedactedURL(), "prometheus_auth", prom.AuthMode(),
 		"refresh_interval", *refreshInterval, "namespace_warn_threshold", *namespaceWarnThreshold,
-		"error_warn_percent", *errorWarnPercent, "error_critical_percent", *errorCriticalPercent, "flow_series_budget", *flowSeriesBudget, "auth_mode", *authMode, "ui_embedded", uiEmbedded)
+		"error_warn_percent", *errorWarnPercent, "error_critical_percent", *errorCriticalPercent, "flow_series_budget", *flowSeriesBudget, "auth_mode", *authMode, "access_rules", accessRules != nil, "ui_embedded", uiEmbedded)
 	// ReadHeaderTimeout bounds slow-header (Slowloris) clients. No
 	// WriteTimeout: /api/topology waits on Prometheus, which can be slow.
 	srv := &http.Server{
@@ -128,4 +144,15 @@ func main() {
 		slog.Error("server exited", "error", err)
 		os.Exit(1)
 	}
+}
+
+// splitList splits a comma-separated flag value, dropping empty entries.
+func splitList(value string) []string {
+	var out []string
+	for item := range strings.SplitSeq(value, ",") {
+		if item = strings.TrimSpace(item); item != "" {
+			out = append(out, item)
+		}
+	}
+	return out
 }

@@ -67,6 +67,126 @@ would leave the built-in defaults in place.
 {{- end }}
 
 {{/*
+Fails unless the value is a list of non-empty strings. Args: [value, path].
+Unquoted YAML such as 1234 is a number, which the binary refuses.
+*/}}
+{{- define "kubelynx.checkStrings" -}}
+{{- $path := index . 1 }}
+{{- if not (kindIs "slice" (index . 0)) }}
+{{- fail (printf "%s must be a list" $path) }}
+{{- end }}
+{{- range index . 0 }}
+{{- if or (not (kindIs "string" .)) (not .) }}
+{{- fail (printf "%s must hold non-empty strings, got %v (quote numbers)" $path .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Fails on a key that isn't allowed. Args: [dict, allowed-keys, path]. */}}
+{{- define "kubelynx.checkKeys" -}}
+{{- $allowed := index . 1 }}
+{{- $path := index . 2 }}
+{{- if not (kindIs "map" (index . 0)) }}
+{{- fail (printf "%s must be a map" $path) }}
+{{- end }}
+{{- range $key, $_ := index . 0 }}
+{{- if not (has $key $allowed) }}
+{{- fail (printf "%s: unknown key %q; allowed keys: %s" $path $key (join ", " $allowed)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/* Args: [list, path]. Same patterns as internal/access/rules.go. */}}
+{{- define "kubelynx.checkNamespaces" -}}
+{{- $path := index . 1 }}
+{{- include "kubelynx.checkStrings" . }}
+{{- range index . 0 }}
+{{- if eq . "*" }}
+{{- fail (printf "%s: \"*\" would match every namespace; list who should see everything under auth.access.admins" $path) }}
+{{- end }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,62}\\*|([-a-z0-9]{0,61}[a-z0-9])?)$" .) }}
+{{- fail (printf "%s: %q must be a namespace name, or a prefix ending in \"*\"" $path .) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{/*
+The auth values as JSON. `helm upgrade --reuse-values` from a release older
+than these values has none at all: sign-in stays off then, too.
+*/}}
+{{- define "kubelynx.auth" -}}
+{{- toJson (.Values.auth | default (dict "mode" "none" "access" (dict "enabled" false) "proxy" dict)) }}
+{{- end }}
+
+{{/*
+Fails on auth values the binary would refuse at startup, so that a mistake
+stops the upgrade rather than crash-looping the new pod.
+*/}}
+{{- define "kubelynx.checkAuth" -}}
+{{- $auth := include "kubelynx.auth" . | fromJson }}
+{{- include "kubelynx.checkKeys" (list $auth (list "mode" "proxy" "access") "auth") }}
+{{- include "kubelynx.checkKeys" (list $auth.proxy (list "trustedProxies" "userHeader" "emailHeader" "groupsHeader") "auth.proxy") }}
+{{- if not (has $auth.mode (list "none" "proxy")) }}
+{{- fail (printf "auth.mode must be none or proxy, got %q" (toString $auth.mode)) }}
+{{- end }}
+{{- if eq $auth.mode "proxy" }}
+{{- include "kubelynx.checkStrings" (list $auth.proxy.trustedProxies "auth.proxy.trustedProxies") }}
+{{- if not $auth.proxy.trustedProxies }}
+{{- fail "auth.mode is proxy but auth.proxy.trustedProxies is empty; list the CIDRs the login proxy connects from" }}
+{{- end }}
+{{- if not $auth.proxy.userHeader }}
+{{- fail "auth.mode is proxy but auth.proxy.userHeader is empty" }}
+{{- end }}
+{{- end }}
+{{- $access := $auth.access }}
+{{- include "kubelynx.checkKeys" (list $access (list "enabled" "admins" "teams" "defaultNamespaces" "otherNamespaces") "auth.access") }}
+{{- if not (kindIs "bool" $access.enabled) }}
+{{- fail (printf "auth.access.enabled must be true or false, got %q" (toString $access.enabled)) }}
+{{- end }}
+{{- if $access.enabled }}
+{{- if eq $auth.mode "none" }}
+{{- fail "auth.access.enabled needs a sign-in mode: with auth.mode none there is no user to apply the rules to" }}
+{{- end }}
+{{- include "kubelynx.checkKeys" (list $access.admins (list "groups" "users") "auth.access.admins") }}
+{{- range $key, $members := $access.admins }}
+{{- include "kubelynx.checkStrings" (list $members (printf "auth.access.admins.%s" $key)) }}
+{{- end }}
+{{- include "kubelynx.checkNamespaces" (list $access.defaultNamespaces "auth.access.defaultNamespaces") }}
+{{- if not (has $access.otherNamespaces (list "mask" "show")) }}
+{{- fail (printf "auth.access.otherNamespaces must be mask or show, got %q" (toString $access.otherNamespaces)) }}
+{{- end }}
+{{- if not (kindIs "slice" $access.teams) }}
+{{- fail "auth.access.teams must be a list" }}
+{{- end }}
+{{- $seen := list }}
+{{- range $i, $team := $access.teams }}
+{{- $path := printf "auth.access.teams[%d]" $i }}
+{{- include "kubelynx.checkKeys" (list $team (list "name" "groups" "users" "namespaces") $path) }}
+{{- include "kubelynx.checkStrings" (list (list $team.name) (printf "%s.name" $path)) }}
+{{- if has $team.name $seen }}
+{{- fail (printf "auth.access.teams: %q is listed twice" $team.name) }}
+{{- end }}
+{{- $seen = append $seen $team.name }}
+{{- $groups := $team.groups | default list }}
+{{- $users := $team.users | default list }}
+{{- include "kubelynx.checkStrings" (list $groups (printf "%s.groups" $path)) }}
+{{- include "kubelynx.checkStrings" (list $users (printf "%s.users" $path)) }}
+{{- if not (or $groups $users) }}
+{{- fail (printf "%s (%s) has no groups or users" $path $team.name) }}
+{{- end }}
+{{- if not $team.namespaces }}
+{{- fail (printf "%s (%s) has no namespaces" $path $team.name) }}
+{{- end }}
+{{- include "kubelynx.checkNamespaces" (list $team.namespaces (printf "%s.namespaces" $path)) }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+{{- define "kubelynx.accessRulesJSON" -}}
+{{- toJson (omit .Values.auth.access "enabled") }}
+{{- end }}
+
+{{/*
 Container image. image.tag defaults to the chart's appVersion, which a
 release stamps to match its own image. An unreleased chart (a checkout,
 appVersion 0.0.0-dev) has no image of its own: defaulting would need a

@@ -78,4 +78,4 @@ The image and chart are built and released as described in [ADR 0001](../adr/000
 | [0004](../adr/0004-runtime-config-endpoint.md) | Runtime settings reach the UI through `/api/config` |
 | [0005](../adr/0005-prometheus-credentials-from-files.md) | Prometheus credentials from files, re-read per request |
 | [0006](../adr/0006-release-pipeline.md) | Image + OCI chart on GHCR, lockstep versions, tags from commit messages |
-| [0007](../adr/0007-optional-sign-in-and-namespace-access.md) | Optional sign-in and per-Team namespace access, both off by default (not built yet) |
+| [0007](../adr/0007-optional-sign-in-and-namespace-access.md) | Optional sign-in and per-Team namespace access, both off by default |

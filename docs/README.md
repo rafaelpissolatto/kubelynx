@@ -1,8 +1,8 @@
 # KubeLynx documentation
 
 **Using KubeLynx**
-- [Install](install.md): a path for each starting point, checking that it works, Prometheus auth, port tuning
-- [Configuration](configuration.md): backend flags and defaults
+- [Install](install.md): a path for each starting point, checking that it works, Prometheus auth, sign-in and team access, port tuning
+- [Configuration](configuration.md): backend flags, sign-in, access rules and defaults
 - [Chart values reference](../charts/kubelynx/README.md), generated from `values.yaml`
 
 **Running it well**

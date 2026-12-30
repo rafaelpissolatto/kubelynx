@@ -1,0 +1,92 @@
+# A throwaway identity provider for the lab: Dex with three users, all with
+# the password "password" (see kubelynx-values.yaml for what each one sees).
+# It keeps nothing: a restart forgets every session.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: login-proxy
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex
+  namespace: login-proxy
+data:
+  config.yaml: |
+    # The address your browser uses, through `make port-login-proxy`.
+    issuer: http://localhost:5556/dex
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    oauth2:
+      skipApprovalScreen: true
+    enablePasswordDB: true
+    staticClients:
+      - id: oauth2-proxy
+        name: oauth2-proxy
+        secretEnv: OAUTH2_PROXY_CLIENT_SECRET
+        redirectURIs: ["http://localhost:4180/oauth2/callback"]
+    staticPasswords:
+      - email: admin@example.com
+        username: admin
+        userID: "1"
+        groups: [platform-team]
+        hashFromEnv: DEX_PASSWORD_HASH
+      - email: backend@example.com
+        username: backend
+        userID: "2"
+        groups: [everyone, backend-devs]
+        hashFromEnv: DEX_PASSWORD_HASH
+      - email: nobody@example.com
+        username: nobody
+        userID: "3"
+        groups: [everyone]
+        hashFromEnv: DEX_PASSWORD_HASH
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+  namespace: login-proxy
+spec:
+  selector:
+    matchLabels: {app: dex}
+  template:
+    metadata:
+      labels: {app: dex}
+    spec:
+      containers:
+        - name: dex
+          image: docker.io/dexidp/dex:@DEX_VERSION@
+          args: [dex, serve, /etc/dex/config.yaml]
+          env:
+            - name: DEX_PASSWORD_HASH
+              # bcrypt of "password", from Dex's own example config.
+              value: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: oauth2-proxy, key: client-secret}
+          ports:
+            - containerPort: 5556
+          readinessProbe:
+            httpGet: {path: /dex/healthz, port: 5556}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex
+      volumes:
+        - name: config
+          configMap: {name: dex}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: dex
+  namespace: login-proxy
+spec:
+  selector: {app: dex}
+  ports:
+    - port: 5556

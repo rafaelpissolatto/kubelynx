@@ -12,6 +12,8 @@
 | No flows observed cluster-wide right now. | No flows for this source in the last minute | [Is it working?](../install.md#is-it-working) |
 | Couldn't load traffic history. / No traffic history for this source. | The charts' range query failed, or returned nothing | If the graph works, wait a few minutes for history to build up. Otherwise, as for the graph |
 | Refresh failing · showing data from 14:05 | It worked before, and the latest refresh failed | [Prometheus unreachable](#prometheus-unreachable) |
+| sign-in required | Sign-in is on, and the request didn't come through the login proxy with a user | [Sign-in required](#sign-in-required) |
+| you don't have access to every namespace in this request | Access rules are on, and the view includes a namespace that isn't yours. It also happens on opening the UI without the `default` namespace | Pick one of your namespaces |
 | invalid source "x" (valid: beyla, istio) / invalid protocol "x" (valid: all, http, grpc, tcp) | A mistyped `?source=` or `?protocol=` in the URL | Correct the URL |
 
 ## Prometheus unreachable
@@ -22,6 +24,16 @@ The backend got an error from Prometheus and answered `502`. Its log has the rea
 - a `401`/`403` because the bearer token or Basic-auth Secret is missing or wrong
 
 The startup log's `prometheus_auth` field shows which auth mode is active.
+
+## Sign-in required
+
+The backend log says why, as `sign-in refused reason=… remote_addr=…`:
+
+- **the connection isn't from a trusted proxy:** `remote_addr` isn't in `auth.proxy.trustedProxies`. If it's your proxy's, add it. `127.0.0.1` is a `kubectl port-forward`, which skips the proxy: open KubeLynx through the proxy instead.
+- **the proxy sent no X-Forwarded-User header:** check the proxy's settings, and `auth.proxy.userHeader`.
+- **the request has more than one … header:** the proxy adds its header next to one the client sent. Make it replace the client's.
+
+If someone is signed in but sees too little, `GET /api/me` through the proxy shows their name and teams.
 
 ## No traffic in a busy namespace
 

@@ -247,6 +247,81 @@ helm upgrade kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X
   --set prometheus.basicAuth.existingSecret.name=prom-basic-auth
 ```
 
+## Sign-in and team access
+
+Both are off by default. If you already run a login proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/), KubeLynx can take the user and groups from it, and optionally limit each team to its own namespaces. The UI isn't adapted to this yet (#159): it doesn't show who is signed in, and someone without the `default` namespace has to pick one of theirs first.
+
+**1. Point the proxy at KubeLynx.** For oauth2-proxy 7.13.0 or later, on top of your provider's settings:
+
+```
+--upstream=http://kubelynx.kubelynx.svc:80
+--scope=openid email profile groups
+--api-route=^/api/
+```
+
+oauth2-proxy sends the headers KubeLynx expects by default. `--api-route` makes an expired session a `401` for the UI's requests rather than a sign-in page. How groups get into the token depends on your provider.
+
+**2. Turn on sign-in**, in a values file:
+
+```yaml
+auth:
+  mode: proxy
+  proxy:
+    # Where the proxy connects from. A pod's address changes when it restarts,
+    # so this is usually your cluster's pod range.
+    trustedProxies: ["10.244.0.0/16"]
+  access:
+    enabled: true          # leave out to let every signed-in user see everything
+    admins:
+      groups: [platform-team]
+    teams:
+      - name: payments
+        groups: [payments-devs]
+        namespaces: [payments, "payments-*"]
+```
+
+```sh
+helm upgrade kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X.Y.Z -n kubelynx \
+  --reset-then-reuse-values -f auth-values.yaml
+```
+
+Every rule is described in [configuration.md](configuration.md#access-rules).
+
+**3. Let only the proxy in.** This step isn't optional. **Without it, any pod in `trustedProxies` can send its own headers and be an admin.** Adjust the namespace and label to your proxy's:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubelynx-from-login-proxy
+  namespace: kubelynx
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kubelynx
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # Keep both selectors in one entry: as two, each lets pods in on its own.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: login-proxy
+          podSelector:
+            matchLabels:
+              app: oauth2-proxy
+      ports:
+        - port: http
+```
+
+**4. Check that it's enforced.** Some network plugins accept a NetworkPolicy and ignore it. From any other pod, this must time out:
+
+```sh
+kubectl run policy-probe --rm -i --restart=Never --image=curlimages/curl:8.17.0 --command -- \
+  curl -sS -m 5 http://kubelynx.kubelynx.svc/healthz
+```
+
+A `kubectl port-forward` to KubeLynx still opens the UI, but gets `401` for its data. To try all of this in the [development lab](contributing/development.md), run `make deploy-login-proxy`.
+
 ## Tuning ports
 
 To tune which TCP ports keep their own edge, or which ports count as HTTP/gRPC, set them inline. The chart writes them to a ConfigMap and mounts it for the matching flag, and the pod restarts when they change. A list you set replaces the built-in one, so include every port you want:
@@ -263,6 +338,6 @@ Every value, with its default, is in the [chart values reference](../charts/kube
 
 ## Security
 
-KubeLynx needs **no Kubernetes RBAC**: it only talks to Prometheus, so the chart creates no ServiceAccount, Role or ClusterRole and mounts no API token into the pod. It also has **no authentication of its own**. Before exposing it beyond the cluster network, put it behind your ingress auth or a NetworkPolicy.
+KubeLynx needs **no Kubernetes RBAC**: it only talks to Prometheus, so the chart creates no ServiceAccount, Role or ClusterRole and mounts no API token into the pod. It also has **no sign-in by default**. Before exposing it beyond the cluster network, put it behind your ingress auth or a NetworkPolicy, or turn on [sign-in](#sign-in-and-team-access).
 
 The full model is in [architecture/security.md](architecture/security.md).

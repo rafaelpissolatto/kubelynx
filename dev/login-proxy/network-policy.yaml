@@ -1,0 +1,24 @@
+# Only oauth2-proxy may connect to KubeLynx. auth.proxy.trustedProxies covers
+# every pod here, because the proxy's own address changes when it restarts, so
+# this policy is what stops another pod from claiming to be an admin.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kubelynx-from-login-proxy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: kubelynx
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # One entry with both selectors: pods with this label, in that
+        # namespace. As two entries they would each let pods in on their own.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: login-proxy
+          podSelector:
+            matchLabels:
+              app: oauth2-proxy
+      ports:
+        - port: http
