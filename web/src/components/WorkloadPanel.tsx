@@ -1,5 +1,5 @@
 import { useId } from 'react'
-import { flowId, type Flow, type Workload } from '../lib/topology'
+import { flowId, flowLabel, nodeLabel, type Flow, type Workload } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { rateTotals, splitWorkloadId, workloadFlows } from '../lib/workloadSelection'
 import { HOP_DEPTHS, type FocusDepth, type HopDepth } from '../lib/reachability'
@@ -194,7 +194,7 @@ function PeerList({ title, flows, peerOf, namespace, selectedFlowId, onSelectFlo
         <ul className="workload-panel__peers">
           {flows.map((flow) => {
             const id = flowId(flow)
-            const peer = splitWorkloadId(peerOf(flow))
+            const peer = splitWorkloadId(nodeLabel(peerOf(flow)))
             // "TCP :8080", like the node's port badges; Beyla's aggregated
             // bucket isn't a real port, so it reads "TCP multiple".
             const port = flow.port && (/^\d+$/.test(flow.port) ? `:${flow.port}` : flow.port)
@@ -205,7 +205,7 @@ function PeerList({ title, flows, peerOf, namespace, selectedFlowId, onSelectFlo
                   type="button"
                   className="workload-panel__peer"
                   aria-pressed={id === selectedFlowId}
-                  title={`${flow.source} → ${flow.target}`}
+                  title={flowLabel(flow)}
                   onClick={() => onSelectFlow(id)}
                 >
                   <span className="workload-panel__peer-name">

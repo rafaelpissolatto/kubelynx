@@ -613,6 +613,12 @@ body,
   position: relative;
 }
 
+.header-menu__label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+}
+
 .header-menu__panel {
   display: grid;
   gap: 4px;
@@ -838,6 +844,11 @@ body,
   .app__zone--settings > .header-menu {
     order: 2;
     margin-left: auto;
+  }
+
+  /* The first row also holds the namespace picker and Settings. */
+  .header-menu__label {
+    max-width: 56px;
   }
 
   /* Beside the search field: the first row has no room for it. */
@@ -2459,4 +2470,78 @@ details[open] > .security-legend__summary {
   .app__tabbar {
     padding: 0 12px;
   }
+}
+
+/* Sign-in and access (ADR 0007): none of this shows with sign-in off. */
+.user-menu__value,
+.user-menu__teams {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.session-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  flex: none;
+  padding: 8px 20px;
+  font-size: 13px;
+  color: var(--warning);
+  background: var(--warning-surface);
+  border-bottom: 1px solid var(--warning-border);
+}
+
+.access-gate {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  font-size: 14px;
+  line-height: 1.5;
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.access-gate__title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.access-gate p {
+  margin: 0;
+  max-width: 46ch;
+}
+
+/* The "Other namespaces" node: a hatched, unfilled box, so it doesn't read as
+   one more Workload. Same geometry as .workload-node. */
+.workload-node--masked,
+.security-legend__masked-sample {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--surface-deep) 0 5px,
+    var(--border) 5px 10px
+  );
+  border: 1px dashed var(--text-muted);
+}
+
+.workload-node--masked {
+  font-style: italic;
+}
+
+.security-legend__masked-sample {
+  flex: none;
+  box-sizing: border-box;
+  width: 28px;
+  height: 12px;
+  border-radius: 3px;
 }

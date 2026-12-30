@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { flowId, type Flow } from './topology'
+import { flowId, MASKED_NODE_ID, type Flow } from './topology'
 import { focusReach, type FocusDepth } from './reachability'
 import { touchesWorkload, workloadNeighborhood } from './workloadSelection'
 
@@ -105,5 +105,11 @@ describe('focusReach', () => {
     const second = focusReach(edges, 'b', depth('all', 'all'))
     expect([...first.nodes]).toEqual([...second.nodes])
     expect([...first.edges]).toEqual([...second.edges])
+  })
+
+  it("doesn't walk through the \"Other namespaces\" node: it stands for many workloads", () => {
+    const masked = [flow('a', MASKED_NODE_ID), flow(MASKED_NODE_ID, 'b')]
+    const reach = focusReach(masked, 'a', depth('all', 'all'))
+    expect(sorted(reach.nodes)).toEqual(['a', MASKED_NODE_ID])
   })
 })

@@ -38,7 +38,9 @@ export function overviewStats(graph: Graph, source: SourceFilter, thresholds: Er
   let requestsPerSecond = 0
   let byteFlows = 0
   let requestFlows = 0
-  for (const node of graph.nodes) namespaces.add(node.namespace)
+  // The "Other namespaces" node is neither a Workload nor a namespace.
+  const workloads = graph.nodes.filter((node) => !node.masked)
+  for (const node of workloads) namespaces.add(node.namespace)
   for (const flow of graph.edges) {
     if (flow.metric === 'requests') {
       requestFlows++
@@ -52,7 +54,7 @@ export function overviewStats(graph: Graph, source: SourceFilter, thresholds: Er
   if (!sourceReportsSecurity(source)) {
     return {
       namespaces: namespaces.size,
-      workloads: graph.nodes.length,
+      workloads: workloads.length,
       flows: graph.edges.length,
       byteFlows,
       requestFlows,
@@ -67,7 +69,7 @@ export function overviewStats(graph: Graph, source: SourceFilter, thresholds: Er
   const severities = graph.edges.map((flow) => errorSeverity(flow, thresholds))
   return {
     namespaces: namespaces.size,
-    workloads: graph.nodes.length,
+    workloads: workloads.length,
     flows: graph.edges.length,
     byteFlows,
     requestFlows,

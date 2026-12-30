@@ -6,6 +6,26 @@ export interface Workload {
   name: string
   namespace: string
   ownerKind?: string
+  // Only on the "Other namespaces" node, which isn't a Workload.
+  masked?: boolean
+}
+
+// topology.MaskedNodeID in the Go backend: the one node that stands for every
+// Workload outside a limited user's namespaces (CONTEXT.md). Every Workload ID
+// has a "/", so it can't be one.
+export const MASKED_NODE_ID = 'other-namespaces'
+
+// What to call a node, or a Flow's end, on screen.
+export function nodeLabel(id: string): string {
+  return id === MASKED_NODE_ID ? 'Other namespaces' : id
+}
+
+export function flowLabel(flow: Pick<Flow, 'source' | 'target'>): string {
+  return `${nodeLabel(flow.source)} → ${nodeLabel(flow.target)}`
+}
+
+export function isMaskedFlow(flow: Pick<Flow, 'source' | 'target'>): boolean {
+  return flow.source === MASKED_NODE_ID || flow.target === MASKED_NODE_ID
 }
 
 // Metric is one of the units a Flow's rate is expressed in: "bytes" is a
@@ -28,7 +48,8 @@ export interface Flow {
   port?: string
   rate: number
   metric: Metric
-  query: string
+  // Absent on a masked Flow, whose PromQL would name the hidden Workload.
+  query?: string
   // Present only for source=istio; absent (not 'unknown') for Beyla, which
   // can't observe mTLS. lib/flowSecurity.ts turns it into labels and styles.
   security?: FlowSecurity
@@ -85,7 +106,9 @@ export async function fetchTopology(
   source: SourceFilter,
 ): Promise<Graph> {
   const params = new URLSearchParams({ namespace, protocol, source })
-  const res = await fetch(`/api/topology?${params}`)
+  // Asked for JSON, a login proxy whose session ended tends to answer 401
+  // instead of redirecting to its sign-in page.
+  const res = await fetch(`/api/topology?${params}`, { headers: { Accept: 'application/json' } })
   if (!res.ok) {
     const body = (await res.text().catch(() => '')).trim()
     throw new TopologyError(res.status, body || `${res.status} ${res.statusText}`)

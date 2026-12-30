@@ -14,6 +14,8 @@ interface NamespaceMultiSelectProps {
   allValue: string | null
   // From /api/config (--namespace-warn-threshold); 0 turns the warning off.
   warnThreshold: number
+  // Access rules leave some namespaces out of the list, and of "all".
+  limited?: boolean
   selected: string[]
   onChange: (selected: string[]) => void
 }
@@ -28,6 +30,7 @@ export function NamespaceMultiSelect({
   namespaces,
   allValue,
   warnThreshold,
+  limited = false,
   selected,
   onChange,
 }: NamespaceMultiSelectProps) {
@@ -61,8 +64,9 @@ export function NamespaceMultiSelect({
   // "All namespaces" already includes every match, so there's nothing to add.
   const toAdd = isAllSelected ? [] : matching.filter((ns) => !selected.includes(ns))
 
+  const allLabel = limited ? 'All my namespaces' : 'All namespaces'
   const summary = isAllSelected
-    ? 'All namespaces'
+    ? allLabel
     : selected.length === 1
       ? selected[0]
       : `${selected.length} namespaces`
@@ -179,7 +183,7 @@ export function NamespaceMultiSelect({
           {allValue !== null && (
             <label className="namespace-multiselect__option">
               <input type="checkbox" checked={isAllSelected} onChange={toggleAll} />
-              All namespaces
+              {allLabel}
             </label>
           )}
           {namespaces.length === 0 ? (

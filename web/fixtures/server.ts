@@ -20,14 +20,20 @@ export interface FixtureResponse {
 
 export const DEFAULT_SCENARIO = 'small'
 
-// Every scenario, and the directory its data comes from: `flaky` is
-// `small` with a failing topology, `unreachable` has no data at all.
+// Every scenario, and the one its data comes from, for the files it has none
+// of itself: `flaky` is `small` with a failing topology, `unreachable` has no
+// data at all.
 const SCENARIO_DATA: Record<string, string | null> = {
   big: 'big',
   empty: 'empty',
   flaky: 'small',
   'istio-only': 'istio-only',
   'istio-problems': 'istio-problems',
+  'session-expired': 'signed-in-team',
+  'signed-in-admin': 'istio-problems',
+  'signed-in-no-namespaces': 'empty',
+  'signed-in-team': 'istio-problems',
+  'signed-out': 'small',
   small: 'small',
   unreachable: null,
 }
@@ -45,12 +51,16 @@ const NS_PER_MINUTE = 60e9
 const DEFAULT_RANGE = 15 * NS_PER_MINUTE
 const MIN_RANGE = 5 * NS_PER_MINUTE
 const MAX_RANGE = 60 * NS_PER_MINUTE
-const ENDPOINTS = ['config', 'namespaces', 'protocols', 'sources', 'timeseries', 'topology']
+const ENDPOINTS = ['config', 'me', 'namespaces', 'protocols', 'sources', 'timeseries', 'topology']
 // Endpoints that query Prometheus, so fail when it's unreachable; config
 // and protocols never do.
 const PROMETHEUS_ENDPOINTS = ['namespaces', 'sources', 'timeseries', 'topology']
 // http.Error's exact bodies, trailing newline included.
 const PROMETHEUS_ERROR = 'failed to query prometheus\n'
+// internal/access and internal/api's bodies for a missing user, and for a
+// namespace outside a limited user's.
+const SIGN_IN_REQUIRED = 'sign-in required\n'
+const FORBIDDEN = "you don't have access to every namespace in this request\n"
 const NOT_FOUND = '404 page not found\n'
 const DEFAULT_NAMESPACE = 'default'
 
@@ -149,6 +159,12 @@ function filterGraph(graph: Graph, namespaces: string[], protocol: string): Grap
   return { nodes: graph.nodes.filter((n) => kept.has(n.id)), edges }
 }
 
+// dataChain is where a scenario's files are looked for, in order.
+function dataChain(scenario: string): string[] {
+  const next = SCENARIO_DATA[scenario]
+  return next && next !== scenario ? [scenario, ...dataChain(next)] : [scenario]
+}
+
 // scenarioOf reads the scenario from the requesting page's ?fixture=.
 export function scenarioOf(referer: string | undefined): string {
   if (!referer) return DEFAULT_SCENARIO
@@ -170,6 +186,8 @@ export function createFixtureServer(dir: string = FIXTURES_DIR) {
   // flaky's topology requests so far, counted per server (one per dev
   // server, shared by every tab), so its phase moves on with each request.
   let flakyRequests = 0
+  // session-expired's since the page last opened, which signs in again.
+  let sessionRequests = 0
 
   // http.Error's bodies end with a newline.
   function text(status: number, body: string): FixtureResponse {
@@ -183,7 +201,8 @@ export function createFixtureServer(dir: string = FIXTURES_DIR) {
   // read returns the scenario's file, or the shared one, or undefined when
   // neither exists. It never reads outside the fixtures directory.
   function read(scenario: string, file: string): unknown {
-    for (const path of [join(root, 'scenarios', scenario, file), join(root, 'shared', file)]) {
+    const own = dataChain(scenario).map((name) => join(root, 'scenarios', name, file))
+    for (const path of [...own, join(root, 'shared', file)]) {
       if (!path.startsWith(root + sep)) throw new FixtureError(`refusing to read outside the fixtures: ${file}`)
       if (!existsSync(path)) continue
       try {
@@ -216,8 +235,8 @@ export function createFixtureServer(dir: string = FIXTURES_DIR) {
     }
     if (endpoint === 'timeseries' && typeof window === 'string') return text(400, window)
 
-    const data = SCENARIO_DATA[scenario]
-    if (data === null) {
+    if (scenario === 'signed-out') return text(401, SIGN_IN_REQUIRED)
+    if (SCENARIO_DATA[scenario] === null) {
       return PROMETHEUS_ENDPOINTS.includes(endpoint) ? text(502, PROMETHEUS_ERROR) : json(mustRead(scenario, `${endpoint}.json`))
     }
     // flaky: 2 successes, then 3 failures, repeating. The UI warns after
@@ -227,17 +246,30 @@ export function createFixtureServer(dir: string = FIXTURES_DIR) {
       return text(502, PROMETHEUS_ERROR)
     }
 
+    // session-expired: 3 topology loads, then 401 until the page is opened
+    // again, which asks who the user is.
+    if (scenario === 'session-expired') {
+      if (endpoint === 'me') sessionRequests = 0
+      if (endpoint === 'topology' && sessionRequests++ >= 3) return text(401, SIGN_IN_REQUIRED)
+    }
+
     // A source the scenario has no file for has no traffic, as a cluster
     // without that source's metrics would.
     if (endpoint === 'topology') {
-      const graph = (read(data, `topology.${source}.json`) as Graph | undefined) ?? { nodes: [], edges: [] }
-      return json(filterGraph(graph, parseNamespaces(params.get('namespace')), protocol))
+      const namespaces = parseNamespaces(params.get('namespace'))
+      const { limited } = mustRead(scenario, 'me.json') as { limited: boolean }
+      if (limited && namespaces.join() !== ALL_NAMESPACES) {
+        const allowed = (mustRead(scenario, 'namespaces.json') as { namespaces: string[] }).namespaces
+        if (!namespaces.every((ns) => allowed.includes(ns))) return text(403, FORBIDDEN)
+      }
+      const graph = (read(scenario, `topology.${source}.json`) as Graph | undefined) ?? { nodes: [], edges: [] }
+      return json(filterGraph(graph, namespaces, protocol))
     }
     if (endpoint === 'timeseries') {
-      const series = read(data, `timeseries.${source}.json`) as Record<string, unknown> | undefined
+      const series = read(scenario, `timeseries.${source}.json`) as Record<string, unknown> | undefined
       return json({ ...(series ?? { source, step: 15, start: 0, end: 0, series: [] }), range: formatGoDuration(window as number) })
     }
-    return json(mustRead(data, `${endpoint}.json`))
+    return json(mustRead(scenario, `${endpoint}.json`))
   }
 
   return {

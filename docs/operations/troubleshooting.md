@@ -27,13 +27,17 @@ The startup log's `prometheus_auth` field shows which auth mode is active.
 
 ## Sign-in required
 
-The backend log says why, as `sign-in refused reason=… remote_addr=…`:
+The UI says "You're not signed in". The backend log says why, as `sign-in refused reason=… remote_addr=…`:
 
 - **the connection isn't from a trusted proxy:** `remote_addr` isn't in `auth.proxy.trustedProxies`. If it's your proxy's, add it. `127.0.0.1` is a `kubectl port-forward`, which skips the proxy: open KubeLynx through the proxy instead.
 - **the proxy sent no X-Forwarded-User header:** check the proxy's settings, and `auth.proxy.userHeader`.
 - **the request has more than one … header:** the proxy adds its header next to one the client sent. Make it replace the client's.
 
-If someone is signed in but sees too little, `GET /api/me` through the proxy shows their name and teams.
+If someone is signed in but sees too little:
+
+- **The menu with their name** in the header shows their teams. `GET /api/me` through the proxy shows the same.
+- **"No namespaces are assigned to you"** means no team lists them, by user or by group, and `defaultNamespaces` is empty.
+- **An "Other namespaces" box** in the graph stands for traffic to or from namespaces they have no access to.
 
 ## No traffic in a busy namespace
 

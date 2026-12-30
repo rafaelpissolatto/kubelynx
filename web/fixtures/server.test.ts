@@ -42,8 +42,53 @@ describe('fixture server', () => {
 
     expect(res.status).toBe(404)
     expect(res.body).toBe(
-      'unknown fixture "istio-problem" (valid: big, empty, flaky, istio-only, istio-problems, small, unreachable)\n',
+      'unknown fixture "istio-problem" (valid: big, empty, flaky, istio-only, istio-problems, session-expired, signed-in-admin, signed-in-no-namespaces, signed-in-team, signed-out, small, unreachable)\n',
     )
+  })
+
+  describe('sign-in and access', () => {
+    const status = (server: ReturnType<typeof createFixtureServer>, url: string, fixture: string) =>
+      get(server, url, page(`?fixture=${fixture}`)).status
+
+    it('has sign-in off unless the scenario turns it on', () => {
+      expect(get(createFixtureServer(), '/api/me').json().mode).toBe('none')
+      expect(get(createFixtureServer(), '/api/me', page('?fixture=signed-in-admin')).json()).toMatchObject({
+        user: 'admin@example.com',
+        limited: false,
+      })
+    })
+
+    it("refuses a limited user any selection with a namespace that isn't theirs", () => {
+      const server = createFixtureServer()
+
+      expect(status(server, '/api/topology?namespace=shop,payments', 'signed-in-team')).toBe(200)
+      expect(status(server, '/api/topology?namespace=shop,data', 'signed-in-team')).toBe(403)
+      expect(status(server, '/api/topology', 'signed-in-team')).toBe(403)
+      expect(status(server, '/api/topology?namespace=all', 'signed-in-no-namespaces')).toBe(200)
+      expect(status(server, '/api/topology', 'signed-in-no-namespaces')).toBe(403)
+    })
+
+    it('names nothing outside the team’s namespaces', () => {
+      for (const source of ['beyla', 'istio']) {
+        const res = get(createFixtureServer(), `/api/topology?namespace=all&source=${source}`, page('?fixture=signed-in-team'))
+        expect(res.body).toContain('other-namespaces')
+        expect(res.body).not.toMatch(/data|legacy|redis|batch/)
+      }
+    })
+
+    it('ends the session after 3 loads, and starts it again when the page opens', () => {
+      const server = createFixtureServer()
+      const load = () => status(server, '/api/topology?namespace=shop', 'session-expired')
+
+      expect([load(), load(), load(), load(), load()]).toEqual([200, 200, 200, 401, 401])
+      expect(status(server, '/api/me', 'session-expired')).toBe(200)
+      expect(load()).toBe(200)
+    })
+
+    it('answers everything with 401 when signed out', () => {
+      expect(status(createFixtureServer(), '/api/me', 'signed-out')).toBe(401)
+      expect(status(createFixtureServer(), '/api/topology', 'signed-out')).toBe(401)
+    })
   })
 
   it('treats a name that is only an object property as unknown', () => {

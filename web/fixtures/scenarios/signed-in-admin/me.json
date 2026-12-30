@@ -1,0 +1,7 @@
+{
+  "mode": "proxy",
+  "user": "admin@example.com",
+  "limited": false,
+  "hasNamespaces": true,
+  "teams": []
+}

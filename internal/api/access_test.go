@@ -437,9 +437,9 @@ func TestAccess_OffByDefault(t *testing.T) {
 		groups []string
 		want   string
 	}{
-		{open, nil, `{"mode":"none","user":"","limited":false,"teams":[]}`},
-		{signIn, noTeam, `{"mode":"test","user":"someone","limited":false,"teams":[]}`},
-		{newApp(t, prom, headerAuth{}, rulesWith("mask")), twoTeam, `{"mode":"test","user":"someone","limited":true,"teams":["payments","orders"]}`},
+		{open, nil, `{"mode":"none","user":"","limited":false,"hasNamespaces":true,"teams":[]}`},
+		{signIn, noTeam, `{"mode":"test","user":"someone","limited":false,"hasNamespaces":true,"teams":[]}`},
+		{newApp(t, prom, headerAuth{}, rulesWith("mask")), twoTeam, `{"mode":"test","user":"someone","limited":true,"hasNamespaces":true,"teams":["payments","orders"]}`},
 	} {
 		if got := strings.TrimSpace(get(tc.app, "/api/me", tc.groups).Body.String()); got != tc.want {
 			t.Errorf("/api/me = %s, want %s", got, tc.want)
@@ -488,7 +488,7 @@ func TestAccess_ProxyMode(t *testing.T) {
 	app := newApp(t, prom, auth, rulesWith("mask"))
 	const proxy, other = "10.0.0.5:4000", "10.0.0.6:4000"
 
-	want := `{"mode":"test","user":"ana@example.com","limited":true,"teams":["payments"]}`
+	want := `{"mode":"test","user":"ana@example.com","limited":true,"hasNamespaces":true,"teams":["payments"]}`
 	if got := strings.TrimSpace(send(app, "/api/me", proxy, "everyone,payments").Body.String()); got != want {
 		t.Errorf("/api/me = %s, want %s", got, want)
 	}
@@ -507,7 +507,7 @@ func TestAccess_ProxyMode(t *testing.T) {
 	}
 
 	// With sign-in off the same headers mean nothing.
-	open := `{"mode":"none","user":"","limited":false,"teams":[]}`
+	open := `{"mode":"none","user":"","limited":false,"hasNamespaces":true,"teams":[]}`
 	if got := strings.TrimSpace(send(newApp(t, prom, nil, ""), "/api/me", other, "platform").Body.String()); got != open {
 		t.Errorf("/api/me with sign-in off = %s, want %s", got, open)
 	}

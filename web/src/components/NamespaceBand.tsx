@@ -4,7 +4,7 @@ import type { NamespaceBandData } from '../lib/layout'
 import { NamespaceCollapseContext } from '../lib/namespaceCollapseContext'
 
 export function NamespaceBand({ data, positionAbsoluteX, positionAbsoluteY, width }: NodeProps & { data: NamespaceBandData }) {
-  const { collapsed, isFocused, onToggle, onFocus } = useContext(NamespaceCollapseContext)
+  const { collapsed, canFocus, isFocused, onToggle, onFocus } = useContext(NamespaceCollapseContext)
   const isCollapsed = collapsed.has(data.namespace)
   const focused = isFocused(data.namespace)
   return (
@@ -36,16 +36,18 @@ export function NamespaceBand({ data, positionAbsoluteX, positionAbsoluteY, widt
             >
               {isCollapsed ? 'Expand' : 'Collapse'}
             </button>
-            <button
-              type="button"
-              className="namespace-band__action nodrag nopan"
-              aria-pressed={focused}
-              aria-label={focused ? 'Expand all namespaces' : `Focus namespace ${data.namespace}`}
-              title={focused ? 'Expand every namespace again' : 'Collapse every other namespace'}
-              onClick={() => onFocus(data.namespace)}
-            >
-              {focused ? 'Show all' : 'Focus'}
-            </button>
+            {canFocus && (
+              <button
+                type="button"
+                className="namespace-band__action nodrag nopan"
+                aria-pressed={focused}
+                aria-label={focused ? 'Expand all namespaces' : `Focus namespace ${data.namespace}`}
+                title={focused ? 'Expand every namespace again' : 'Collapse every other namespace'}
+                onClick={() => onFocus(data.namespace)}
+              >
+                {focused ? 'Show all' : 'Focus'}
+              </button>
+            )}
           </span>
         </div>
       </EdgeLabelRenderer>

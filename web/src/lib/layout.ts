@@ -1,6 +1,6 @@
 import type { ElkNode } from 'elkjs/lib/elk-api.js'
 import { Position, type Edge, type Node } from '@xyflow/react'
-import { flowId, type Flow, type Graph, type Workload } from './topology'
+import { flowId, MASKED_NODE_ID, nodeLabel, type Flow, type Graph, type Workload } from './topology'
 import type { BandArrangement } from './bandArrangement'
 import { bandShapeKey, placeBands, resolveBandShape, type BandShape, type Size } from './bandPacking'
 import type { NodePositionMap } from './nodePositions'
@@ -75,7 +75,8 @@ export function workloadNodeSize(workload: Workload, ports: string[]): { width: 
 export function workloadPorts(graph: Graph): Map<string, string[]> {
   const byWorkload = new Map<string, Map<string, { protocol: string; port: string }>>()
   for (const flow of graph.edges) {
-    if (!flow.port) continue
+    // On a node for many Workloads, one Workload's ports would mislead.
+    if (!flow.port || flow.target === MASKED_NODE_ID) continue
     const protocol = flow.protocol ?? ''
     const ports = byWorkload.get(flow.target) ?? new Map()
     ports.set(`${protocol}|${flow.port}`, { protocol, port: flow.port })
@@ -245,6 +246,11 @@ function selectRoutes(
   return selected
 }
 
+// React Flow's own wording, with the name the "Other namespaces" node shows.
+function edgeAriaLabel(flow: Flow): string {
+  return `Edge from ${nodeLabel(flow.source)} to ${nodeLabel(flow.target)}`
+}
+
 function buildEdges(graph: Graph, routes: Map<string, EdgeRoute>): Edge[] {
   const maxRate = graph.edges.reduce((max, e) => Math.max(max, e.rate), 0)
   return graph.edges.map((flow) => ({
@@ -252,6 +258,7 @@ function buildEdges(graph: Graph, routes: Map<string, EdgeRoute>): Edge[] {
     source: flow.source,
     target: flow.target,
     label: edgeLabel(flow),
+    ariaLabel: edgeAriaLabel(flow),
     // FloatingEdge (components/FloatingEdge.tsx) draws `data.route`, an
     // obstacle-aware path (issues #39, #46), while it's still valid; otherwise it
     // falls back to a floating elbow computed from node geometry.
@@ -555,7 +562,8 @@ export function finishLayout(
     if (fit) Object.assign(band, fit)
   }
 
-  const bandNodes: Node<NamespaceBandData>[] = bands.map((band) => ({
+  // The "Other namespaces" node has no namespace, so nothing to put a band on.
+  const bandNodes: Node<NamespaceBandData>[] = bands.filter((band) => band.namespace !== '').map((band) => ({
     id: `namespace-band:${band.namespace}`,
     type: 'namespaceBand',
     position: { x: band.x, y: band.y },
@@ -581,6 +589,8 @@ export function finishLayout(
     measured: measuredSize(sizes.get(workload.id)!),
     handles: workloadHandles(sizes.get(workload.id)!),
     data: { workload, ports: ports.get(workload.id) ?? [] },
+    // Not a Workload, so there is nothing to select.
+    ...(workload.masked && { selectable: false }),
   }))
 
   const selected = selectRoutes(graph, routes, knownRoutes, positions, sizes)

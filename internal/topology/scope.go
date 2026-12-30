@@ -30,6 +30,12 @@ func LimitedScope(names, prefixes []string, showOthers bool) Scope {
 // Limited reports whether the scope leaves any namespace out.
 func (s Scope) Limited() bool { return !s.everything }
 
+// Empty reports whether the scope allows no namespace at all. A scope that
+// isn't empty can still show nothing, if its namespaces have no traffic.
+func (s Scope) Empty() bool {
+	return !s.everything && len(s.names) == 0 && len(s.prefixes) == 0
+}
+
 // Allows reports whether namespace is in the scope.
 func (s Scope) Allows(namespace string) bool {
 	if s.everything {

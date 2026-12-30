@@ -1,4 +1,4 @@
-import { flowId, type Flow } from './topology'
+import { flowId, MASKED_NODE_ID, type Flow } from './topology'
 
 export type HopDepth = 1 | 2 | 'all'
 
@@ -47,7 +47,9 @@ function walk(adjacency: Map<string, Flow[]>, far: Endpoint, start: string, dept
         litEdges.add(flowId(flow))
         if (!reached.has(flow[far])) {
           reached.add(flow[far])
-          next.push(flow[far])
+          // It stands for many Workloads: what one of them calls isn't
+          // reached through another.
+          if (flow[far] !== MASKED_NODE_ID) next.push(flow[far])
         }
       }
     }

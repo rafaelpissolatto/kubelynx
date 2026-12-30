@@ -62,7 +62,7 @@ export function DetouringEdges({ edges, onEdgeClick }: DetouringEdgesProps) {
               role="group"
               aria-roledescription="edge"
               aria-describedby={`react-flow__edge-desc-${rfId}`}
-              aria-label={`Edge from ${edge.source} to ${edge.target}`}
+              aria-label={edge.ariaLabel}
               data-id={edge.id}
               onClick={(event) => onEdgeClick(event, edge)}
               onKeyDown={handleKeyDown}

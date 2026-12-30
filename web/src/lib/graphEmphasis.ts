@@ -26,7 +26,7 @@ export interface GraphEmphasis {
 export function searchMatches(graph: Graph, query: string): string[] {
   const needle = query.trim().toLowerCase()
   if (!needle) return []
-  return graph.nodes.filter((workload) => workload.id.toLowerCase().includes(needle)).map((w) => w.id)
+  return graph.nodes.filter((workload) => !workload.masked && workload.id.toLowerCase().includes(needle)).map((w) => w.id)
 }
 
 // Precedence, highest first:

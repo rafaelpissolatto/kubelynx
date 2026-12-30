@@ -31,6 +31,7 @@ var fixtureTypes = map[string]func() any{
 	"namespaces": func() any { return &namespacesResponse{} },
 	"protocols":  func() any { return &protocolsResponse{} },
 	"config":     func() any { return &configResponse{} },
+	"me":         func() any { return &meResponse{} },
 	"timeseries": func() any { return &topology.Timeseries{} },
 }
 
