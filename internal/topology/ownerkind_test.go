@@ -5,84 +5,34 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	promapi "github.com/prometheus/client_golang/api"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
-// ownerKindAPI fakes Prometheus with one response for the flow query and
-// another for the kube-state-metrics owner-kind lookup (any query naming
-// kube_pod_owner or kube_replicaset_owner), and records every query seen.
-// It differs from newFakeAPI by answering the two queries differently.
-type ownerKindAPI struct {
-	mu      sync.Mutex
-	queries []string
-}
-
-func (f *ownerKindAPI) kindQueries() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, q := range f.queries {
-		if isOwnerKindQuery(q) {
-			out = append(out, q)
-		}
-	}
-	return out
+func (f *fakeProm) kindQueries() []string {
+	return f.matching(isOwnerKindQuery)
 }
 
 func isOwnerKindQuery(q string) bool {
 	return strings.Contains(q, "kube_pod_owner") || strings.Contains(q, "kube_replicaset_owner")
 }
 
-// kindResponse is the fake's answer to the owner-kind lookup.
-type kindResponse struct {
-	body   string
-	status int
-	delay  time.Duration
-}
-
-func newOwnerKindAPI(t *testing.T, flowBody string, kind kindResponse) (promv1.API, *ownerKindAPI) {
+// newOwnerKindAPI fakes Prometheus with one response for the flow query and
+// another, kind, for the kube-state-metrics owner-kind lookup (any query
+// naming kube_pod_owner or kube_replicaset_owner).
+func newOwnerKindAPI(t *testing.T, flowBody string, kind fakeResponse) (promv1.API, *fakeProm) {
 	t.Helper()
-	if kind.status == 0 {
-		kind.status = http.StatusOK
-	}
-	f := &ownerKindAPI{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Errorf("parsing form: %v", err)
-			return
-		}
-		q := r.FormValue("query")
-		f.mu.Lock()
-		f.queries = append(f.queries, q)
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
+	return newFakeProm(t, func(_ *http.Request, q string) fakeResponse {
 		if isOwnerKindQuery(q) {
-			select {
-			case <-time.After(kind.delay):
-			case <-r.Context().Done():
-				return
-			}
-			w.WriteHeader(kind.status)
-			fmt.Fprint(w, kind.body)
-			return
+			return kind
 		}
-		fmt.Fprint(w, flowBody)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	return promv1.NewAPI(client), f
+		return fakeResponse{body: flowBody}
+	})
 }
 
 // kindResult renders a vector of owner-kind samples, each given as
@@ -136,7 +86,7 @@ func buildIstio(t *testing.T, api promv1.API, namespace string) topology.Graph {
 }
 
 func TestBuildTopology_Istio_OwnerKindFromKubeStateMetrics(t *testing.T) {
-	api, fake := newOwnerKindAPI(t, istioHTTPResult, kindResponse{body: kindResult(
+	api, fake := newOwnerKindAPI(t, istioHTTPResult, fakeResponse{body: kindResult(
 		"mesh-backend/backend=Deployment", "mesh-frontend/frontend=StatefulSet", "other/unrelated=DaemonSet")})
 
 	g := buildIstio(t, api, "mesh-backend")
@@ -161,7 +111,7 @@ func TestBuildTopology_Istio_OwnerKindFromKubeStateMetrics(t *testing.T) {
 }
 
 func TestBuildTopology_Istio_OwnerKindQueryEscapesNamespaces(t *testing.T) {
-	api, fake := newOwnerKindAPI(t, istioFlowResult("a|b/frontend", "weird.ns/backend"), kindResponse{body: kindResult(
+	api, fake := newOwnerKindAPI(t, istioFlowResult("a|b/frontend", "weird.ns/backend"), fakeResponse{body: kindResult(
 		"a|b/frontend=Deployment", "weird.ns/backend=StatefulSet")})
 
 	g := buildIstio(t, api, "weird.ns")
@@ -181,12 +131,12 @@ func TestBuildTopology_Istio_OwnerKindQueryEscapesNamespaces(t *testing.T) {
 func TestBuildTopology_Istio_OwnerKindMissingStaysEmpty(t *testing.T) {
 	tests := []struct {
 		name string
-		kind kindResponse
+		kind fakeResponse
 	}{
-		{"no kube-state-metrics series", kindResponse{body: kindResult()}},
-		{"lookup query fails", kindResponse{body: `{"status":"error","errorType":"execution","error":"boom"}`, status: http.StatusInternalServerError}},
-		{"series without owner labels", kindResponse{body: `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"namespace":"mesh-backend"},"value":[1700000000,"1"]}]}}`}},
-		{"non-vector result", kindResponse{body: `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"1"]}}`}},
+		{"no kube-state-metrics series", fakeResponse{body: kindResult()}},
+		{"lookup query fails", fakeResponse{body: `{"status":"error","errorType":"execution","error":"boom"}`, status: http.StatusInternalServerError}},
+		{"series without owner labels", fakeResponse{body: `{"status":"success","data":{"resultType":"vector","result":[{"metric":{"namespace":"mesh-backend"},"value":[1700000000,"1"]}]}}`}},
+		{"non-vector result", fakeResponse{body: `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"1"]}}`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -204,7 +154,7 @@ func TestBuildTopology_Istio_OwnerKindMissingStaysEmpty(t *testing.T) {
 
 func TestBuildTopology_Istio_OwnerKindTimeoutKeepsGraph(t *testing.T) {
 	topology.SetOwnerKindTimeout(t, 50*time.Millisecond)
-	api, _ := newOwnerKindAPI(t, istioHTTPResult, kindResponse{body: kindResult("mesh-backend/backend=Deployment"), delay: 5 * time.Second})
+	api, _ := newOwnerKindAPI(t, istioHTTPResult, fakeResponse{body: kindResult("mesh-backend/backend=Deployment"), delay: 5 * time.Second})
 
 	start := time.Now()
 	g := buildIstio(t, api, "mesh-backend")
@@ -222,7 +172,7 @@ func TestBuildTopology_Istio_OwnerKindConflictStaysEmpty(t *testing.T) {
 	// backend: two kinds, then the first again; empty must stick.
 	// frontend: the same kind twice (e.g. two kube-state-metrics jobs) is
 	// not a conflict.
-	api, _ := newOwnerKindAPI(t, istioHTTPResult, kindResponse{body: kindResult(
+	api, _ := newOwnerKindAPI(t, istioHTTPResult, fakeResponse{body: kindResult(
 		"mesh-backend/backend=Deployment", "mesh-backend/backend=StatefulSet", "mesh-backend/backend=Deployment",
 		"mesh-frontend/frontend=Deployment", "mesh-frontend/frontend=Deployment")})
 
@@ -232,7 +182,7 @@ func TestBuildTopology_Istio_OwnerKindConflictStaysEmpty(t *testing.T) {
 }
 
 func TestBuildTopology_Beyla_SkipsOwnerKindLookup(t *testing.T) {
-	api, fake := newOwnerKindAPI(t, fullAttributeResult, kindResponse{body: kindResult("demo-backend/backend=StatefulSet")})
+	api, fake := newOwnerKindAPI(t, fullAttributeResult, fakeResponse{body: kindResult("demo-backend/backend=StatefulSet")})
 
 	g, err := topology.BuildTopology(context.Background(), api, []string{"demo-backend"}, topology.ProtocolAll, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality(), topology.SourceBeyla, topology.FullScope())
 	if err != nil {

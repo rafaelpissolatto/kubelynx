@@ -4,45 +4,27 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	promapi "github.com/prometheus/client_golang/api"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
 // newFakeRangeAPI returns a fake Prometheus whose query_range responses are
-// chosen by a substring of the PromQL text, and which records every query it
-// received.
-func newFakeRangeAPI(t *testing.T, bodies map[string]string) (promv1.API, *[]string) {
+// chosen by a substring of the PromQL text.
+func newFakeRangeAPI(t *testing.T, bodies map[string]string) (promv1.API, *fakeProm) {
 	t.Helper()
-	var queries []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := r.ParseForm(); err != nil {
-			t.Fatalf("parsing form: %v", err)
-		}
-		query := r.FormValue("query")
-		queries = append(queries, query)
-		w.Header().Set("Content-Type", "application/json")
+	return newFakeProm(t, func(_ *http.Request, query string) fakeResponse {
 		for match, body := range bodies {
 			if strings.Contains(query, match) {
-				fmt.Fprint(w, body)
-				return
+				return fakeResponse{body: body}
 			}
 		}
-		fmt.Fprint(w, `{"status":"success","data":{"resultType":"matrix","result":[]}}`)
-	}))
-	t.Cleanup(srv.Close)
-
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	return promv1.NewAPI(client), &queries
+		return fakeResponse{body: `{"status":"success","data":{"resultType":"matrix","result":[]}}`}
+	})
 }
 
 func matrixBody(values string) string {
@@ -90,7 +72,7 @@ func TestBuildTimeseries_BeylaReturnsASingleByteSeries(t *testing.T) {
 }
 
 func TestBuildTimeseries_IstioReturnsRequestsAndLatency(t *testing.T) {
-	api, queries := newFakeRangeAPI(t, map[string]string{
+	api, fake := newFakeRangeAPI(t, map[string]string{
 		"istio_requests_total":                matrixBody(`[[1700000000,"12.5"]]`),
 		"istio_request_duration_milliseconds": matrixBody(`[[1700000000,"42"]]`),
 	})
@@ -110,7 +92,8 @@ func TestBuildTimeseries_IstioReturnsRequestsAndLatency(t *testing.T) {
 		t.Errorf("series[1] = %+v, want id latency", ts.Series[1])
 	}
 
-	joined := strings.Join(*queries, "\n")
+	queries := fake.all()
+	joined := strings.Join(queries, "\n")
 	for _, want := range []string{"istio_requests_total", "histogram_quantile(0.95", "istio_request_duration_milliseconds_bucket"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("queries %q don't mention %q", joined, want)
@@ -137,12 +120,12 @@ func TestBuildTimeseries_SendsTheSourceQueries(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.source, func(t *testing.T) {
-			api, queries := newFakeRangeAPI(t, nil)
+			api, fake := newFakeRangeAPI(t, nil)
 
 			if _, err := topology.BuildTimeseries(context.Background(), api, tt.source, 15*time.Minute, 15*time.Second, topology.FullScope()); err != nil {
 				t.Fatalf("BuildTimeseries: %v", err)
 			}
-			if got := *queries; strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
+			if got := fake.all(); strings.Join(got, "\n") != strings.Join(tt.want, "\n") {
 				t.Errorf("queries = %q, want %q", got, tt.want)
 			}
 		})
@@ -185,18 +168,9 @@ func TestBuildTimeseries_ReturnsAnEmptySeriesForAnEmptyResult(t *testing.T) {
 }
 
 func TestBuildTimeseries_PropagatesPrometheusErrors(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusInternalServerError)
-		fmt.Fprint(w, `{"status":"error","error":"boom"}`)
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
+	api := newFakeAPI(t, `{"status":"error","error":"boom"}`, http.StatusInternalServerError)
 
-	if _, err := topology.BuildTimeseries(context.Background(), promv1.NewAPI(client), topology.SourceBeyla, 15*time.Minute, 15*time.Second, topology.FullScope()); err == nil {
+	if _, err := topology.BuildTimeseries(context.Background(), api, topology.SourceBeyla, 15*time.Minute, 15*time.Second, topology.FullScope()); err == nil {
 		t.Fatal("BuildTimeseries error = nil, want an error")
 	}
 }

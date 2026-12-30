@@ -4,13 +4,10 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	promapi "github.com/prometheus/client_golang/api"
 	promv1 "github.com/prometheus/client_golang/api/prometheus/v1"
 
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
@@ -23,25 +20,8 @@ import (
 // lookup (any query naming kube_endpointslice_endpoints) and the owner-kind lookup
 // differently.
 
-type fallbackAPI struct {
-	mu      sync.Mutex
-	queries []string
-}
-
-func (f *fallbackAPI) all() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.queries...)
-}
-
-func (f *fallbackAPI) serviceQueries() []string {
-	var out []string
-	for _, q := range f.all() {
-		if isServiceLookupQuery(q) {
-			out = append(out, q)
-		}
-	}
-	return out
+func (f *fakeProm) serviceQueries() []string {
+	return f.matching(isServiceLookupQuery)
 }
 
 func isServiceLookupQuery(q string) bool {
@@ -52,53 +32,28 @@ func isServiceLookupQuery(q string) bool {
 // empty vector.
 type fallbackResponses struct {
 	flow   string
-	lookup kindResponse
+	lookup fakeResponse
 	kinds  string
 }
 
-func newFallbackAPI(t *testing.T, r fallbackResponses) (promv1.API, *fallbackAPI) {
+func newFallbackAPI(t *testing.T, r fallbackResponses) (promv1.API, *fakeProm) {
 	t.Helper()
-	if r.lookup.status == 0 {
-		r.lookup.status = http.StatusOK
-	}
 	if r.lookup.body == "" {
 		r.lookup.body = vectorResult()
 	}
 	if r.kinds == "" {
 		r.kinds = vectorResult()
 	}
-	f := &fallbackAPI{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if err := req.ParseForm(); err != nil {
-			t.Errorf("parsing form: %v", err)
-			return
-		}
-		q := req.FormValue("query")
-		f.mu.Lock()
-		f.queries = append(f.queries, q)
-		f.mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
+	return newFakeProm(t, func(_ *http.Request, q string) fakeResponse {
 		switch {
 		case isServiceLookupQuery(q):
-			select {
-			case <-time.After(r.lookup.delay):
-			case <-req.Context().Done():
-				return
-			}
-			w.WriteHeader(r.lookup.status)
-			fmt.Fprint(w, r.lookup.body)
+			return r.lookup
 		case isOwnerKindQuery(q):
-			fmt.Fprint(w, r.kinds)
+			return fakeResponse{body: r.kinds}
 		default:
-			fmt.Fprint(w, r.flow)
+			return fakeResponse{body: r.flow}
 		}
-	}))
-	t.Cleanup(srv.Close)
-	client, err := promapi.NewClient(promapi.Config{Address: srv.URL})
-	if err != nil {
-		t.Fatalf("creating prometheus client: %v", err)
-	}
-	return promv1.NewAPI(client), f
+	})
 }
 
 func vectorResult(samples ...string) string {
@@ -169,7 +124,7 @@ func edgeBetween(g topology.Graph, src, dst string) (topology.Flow, bool) {
 func TestBuildTopology_Istio_RejectedRequest_CountsOnTheServicesWorkload(t *testing.T) {
 	api, _ := newFallbackAPI(t, fallbackResponses{
 		flow: vectorResult(rejected("mesh-frontend/frontend", "mesh-backend/backend", "403", "4")),
-		lookup: kindResponse{body: vectorResult(
+		lookup: fakeResponse{body: vectorResult(
 			endpointAddr("mesh-backend/backend", "backend-7d4f9-abcde"),
 			podInfo("mesh-backend", "backend-7d4f9-abcde", "ReplicaSet/backend-7d4f9"),
 			rsOwner("mesh-backend", "backend-7d4f9", "backend"),
@@ -201,8 +156,8 @@ func TestBuildTopology_Istio_RejectedRequest_CountsOnTheServicesWorkload(t *test
 
 // backendLookup answers the lookup for mesh-backend/backend with one pod
 // of the backend Deployment.
-func backendLookup() kindResponse {
-	return kindResponse{body: vectorResult(
+func backendLookup() fakeResponse {
+	return fakeResponse{body: vectorResult(
 		endpointAddr("mesh-backend/backend", "backend-7d4f9-abcde"),
 		podInfo("mesh-backend", "backend-7d4f9-abcde", "ReplicaSet/backend-7d4f9"),
 		rsOwner("mesh-backend", "backend-7d4f9", "backend"),
@@ -237,7 +192,7 @@ func TestBuildTopology_Istio_RejectedRequest_SplitsEvenlyAcrossTheServicesWorklo
 	// StatefulSet pod is behind it too.
 	api, _ := newFallbackAPI(t, fallbackResponses{
 		flow: vectorResult(rejected("mesh-frontend/frontend", "mesh-backend/backend", "403", "6")),
-		lookup: kindResponse{body: vectorResult(
+		lookup: fakeResponse{body: vectorResult(
 			endpointAddr("mesh-backend/backend", "backend-7d4f9-abcde"),
 			endpointAddr("mesh-backend/backend", "backend-7d4f9-fghij"),
 			endpointAddr("mesh-backend/backend", "backend-canary-5c8b2-klmno"),
@@ -274,27 +229,27 @@ func TestBuildTopology_Istio_RejectedRequest_DroppedWhenTheLookupFindsNothing(t 
 	served := resolved("mesh-frontend/frontend", "mesh-backend/backend", "mesh-backend/backend", "200", "6")
 	tests := []struct {
 		name   string
-		lookup kindResponse
+		lookup fakeResponse
 	}{
-		{"no kube-state-metrics series", kindResponse{body: vectorResult()}},
-		{"lookup query fails", kindResponse{body: `{"status":"error","errorType":"execution","error":"boom"}`, status: http.StatusInternalServerError}},
-		{"non-vector result", kindResponse{body: `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"1"]}}`}},
-		{"Service has no endpoints", kindResponse{body: vectorResult(
+		{"no kube-state-metrics series", fakeResponse{body: vectorResult()}},
+		{"lookup query fails", fakeResponse{body: `{"status":"error","errorType":"execution","error":"boom"}`, status: http.StatusInternalServerError}},
+		{"non-vector result", fakeResponse{body: `{"status":"success","data":{"resultType":"scalar","result":[1700000000,"1"]}}`}},
+		{"Service has no endpoints", fakeResponse{body: vectorResult(
 			podInfo("mesh-backend", "backend-7d4f9-abcde", "ReplicaSet/backend-7d4f9"),
 			rsOwner("mesh-backend", "backend-7d4f9", "backend"))}},
-		{"endpoint pod in another namespace", kindResponse{body: vectorResult(
+		{"endpoint pod in another namespace", fakeResponse{body: vectorResult(
 			endpointAddr("mesh-backend/backend", "backend-7d4f9-abcde"),
 			podInfo("elsewhere", "backend-7d4f9-abcde", "StatefulSet/other"))}},
-		{"slice of another Service whose name starts the same", kindResponse{body: vectorResult(
+		{"slice of another Service whose name starts the same", fakeResponse{body: vectorResult(
 			sliceAddr("mesh-backend/backend-extra", "ab12c", "backend-7d4f9-abcde"),
 			podInfo("mesh-backend", "backend-7d4f9-abcde", "StatefulSet/backend-extra"))}},
-		{"bare pod", kindResponse{body: vectorResult(
+		{"bare pod", fakeResponse{body: vectorResult(
 			endpointAddr("mesh-backend/backend", "backend-7d4f9-abcde"),
 			podInfo("mesh-backend", "backend-7d4f9-abcde", "<none>/<none>"))}},
-		{"ReplicaSet with no Deployment", kindResponse{body: vectorResult(
+		{"ReplicaSet with no Deployment", fakeResponse{body: vectorResult(
 			endpointAddr("mesh-backend/backend", "backend-7d4f9-abcde"),
 			podInfo("mesh-backend", "backend-7d4f9-abcde", "ReplicaSet/backend-7d4f9"))}},
-		{"Job pod", kindResponse{body: vectorResult(
+		{"Job pod", fakeResponse{body: vectorResult(
 			// A CronJob's Job is named report-28123, but Istio names the
 			// workload after the CronJob: don't invent a node for it.
 			endpointAddr("mesh-backend/backend", "report-28123-xk2p9"),
@@ -331,7 +286,7 @@ func TestBuildTopology_Istio_ServiceLookupTimeoutKeepsGraph(t *testing.T) {
 			resolved("mesh-frontend/frontend", "mesh-backend/backend", "mesh-backend/backend", "200", "6"),
 			rejected("mesh-frontend/frontend", "mesh-backend/backend", "403", "2"),
 		),
-		lookup: kindResponse{body: backendLookup().body, delay: 5 * time.Second},
+		lookup: fakeResponse{body: backendLookup().body, delay: 5 * time.Second},
 	})
 
 	start := time.Now()
@@ -562,7 +517,7 @@ func TestBuildTopology_Istio_ResolvedWorkloadWithUnknownNamespace_StillDropped(t
 func TestBuildTopology_Istio_SplitService_DrillDownOnEachEdgeCoversTheService(t *testing.T) {
 	api, _ := newFallbackAPI(t, fallbackResponses{
 		flow: vectorResult(rejected("mesh-frontend/frontend", "mesh-backend/backend", "403", "6")),
-		lookup: kindResponse{body: vectorResult(
+		lookup: fakeResponse{body: vectorResult(
 			endpointAddr("mesh-backend/backend", "backend-7d4f9-abcde"),
 			endpointAddr("mesh-backend/backend", "backend-canary-5c8b2-klmno"),
 			podInfo("mesh-backend", "backend-7d4f9-abcde", "ReplicaSet/backend-7d4f9"),
