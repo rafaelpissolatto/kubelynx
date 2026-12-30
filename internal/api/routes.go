@@ -46,6 +46,9 @@ func NewHandler(c Config, gate *access.Gate, ui http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	// The whole subtree goes through the gate, not each route.
 	mux.Handle("/api/", gate.Wrap(routes))
+	if signIn := gate.SignInHandler(); signIn != nil {
+		mux.Handle("/auth/", signIn)
+	}
 	// Liveness/readiness only: deliberately doesn't touch Prometheus, whose
 	// outages the UI already reports rather than restarting the pod over.
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {

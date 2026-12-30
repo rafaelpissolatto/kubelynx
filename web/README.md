@@ -4,7 +4,7 @@ The React UI. React 19, Vite, Vitest, oxlint.
 
 ```sh
 npm ci
-npm run dev            # proxies /api to the backend on :8080
+npm run dev            # proxies /api and /auth to the backend on :8080
 npm run dev:fixtures   # no backend or cluster: /api is answered from fixtures/
 npm run lint && npm run build && npm test
 ```
@@ -28,6 +28,7 @@ To run it against a real cluster, see [docs/contributing/development.md](../docs
 | `signed-in-team` | The same cluster for a user limited to `payments` and `shop`: the rest is one "Other namespaces" node. Any other namespace in the URL is refused, so add `&namespace=shop,data` to see the notice |
 | `signed-in-no-namespaces` | Signed in, with no namespaces assigned |
 | `session-expired` | `signed-in-team` until the 4th topology load, then 401. Add `&refreshInterval=1000` to get there quickly. "Sign in again" starts over |
+| `oidc` | `signed-in-team`, with KubeLynx's own sign-in: opening it goes through `/auth/login` and back, and the user menu has "Sign out". That leads to `/`, without the scenario: add `?fixture=oidc` again |
 | `signed-out` | Every request is a 401 |
 
 An unknown name gets a 404 that lists the valid names, and the banner turns red.

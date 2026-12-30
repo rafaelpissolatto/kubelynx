@@ -18,11 +18,20 @@ KubeLynx is configured with command-line flags. The Helm chart sets them from it
 | `-prometheus-basic-auth-password-file` | none | File containing the Basic-auth password (surrounding whitespace trimmed). Re-read on every request, so a rotated Secret applies without a restart. Requires `-prometheus-basic-auth-username`. There is deliberately no literal-password flag. |
 | `-protocol-ports-file` | built-in defaults | JSON file overriding the HTTP/gRPC port classification, e.g. `{"http":["8081"],"grpc":["50052"]}` |
 | `-tcp-port-allowlist-file` | built-in defaults | JSON file overriding the TCP known-ports allowlist, e.g. `{"tcp":["80","443","8080"]}` |
-| `-auth-mode` | `none` | How users sign in. `none`: no sign-in, so anyone who can reach KubeLynx sees everything. `proxy`: a login proxy says who the user is, see [Sign-in through a login proxy](#sign-in-through-a-login-proxy) |
+| `-auth-mode` | `none` | How users sign in. `none`: no sign-in, so anyone who can reach KubeLynx sees everything. `proxy`: a login proxy says who the user is, see [Sign-in through a login proxy](#sign-in-through-a-login-proxy). `oidc`: KubeLynx signs users in itself, see [Built-in sign-in](#built-in-sign-in-openid-connect) |
 | `-auth-trusted-proxies` | none | Comma-separated CIDRs the login proxy connects from, e.g. `10.0.0.5/32`. Required with `-auth-mode proxy` |
 | `-auth-user-header` | `X-Forwarded-User` | Header holding the user's name, with `-auth-mode proxy` |
 | `-auth-email-header` | `X-Forwarded-Email` | Header holding the user's email. Empty to not read one |
 | `-auth-groups-header` | `X-Forwarded-Groups` | Header holding the user's groups, comma-separated. Empty to not read one |
+| `-auth-oidc-issuer-url` | none | The identity provider's issuer URL, exactly as it names itself, trailing slash included. Required with `-auth-mode oidc`, as are the next three |
+| `-auth-oidc-client-id` | none | Client ID KubeLynx is registered under |
+| `-auth-oidc-client-secret-file` | none | File containing the client secret (surrounding whitespace trimmed). Re-read on every sign-in, so a rotated Secret applies without a restart. There is deliberately no literal-secret flag |
+| `-auth-oidc-public-url` | none | Address users open KubeLynx at, without a path. The redirect URI is this plus `/auth/callback` |
+| `-auth-oidc-scopes` | `openid,email,profile` | Comma-separated scopes to ask for. Dex and some others only send groups if you add `groups` |
+| `-auth-oidc-username-claim` | `email` | ID token claim that names the user in access rules |
+| `-auth-oidc-groups-claim` | `groups` | ID token claim holding the user's groups. Empty to not read one |
+| `-auth-oidc-session-lifetime` | `8h` | How long users stay signed in. At least `1m` |
+| `-auth-oidc-ca-file` | none | PEM file with the certificate authority of a private identity provider, trusted on top of the system's. Read once, at startup |
 | `-access-rules-file` | none | JSON file with the [access rules](#access-rules). Omit to leave them off. Refused at startup when `-auth-mode` is `none` |
 
 ## Sign-in through a login proxy
@@ -37,6 +46,20 @@ Off by default. With `-auth-mode proxy` (`auth.mode: proxy` in the chart), KubeL
 - **The UI's files and `/healthz` stay open.** They hold no cluster data.
 
 The log says why a request was refused, and from which address: `sign-in refused reason="the connection isn't from a trusted proxy" remote_addr=…`.
+
+## Built-in sign-in (OpenID Connect)
+
+Off by default. With `-auth-mode oidc` (`auth.mode: oidc` in the chart), KubeLynx sends users to your identity provider and back, with the authorization code flow and PKCE. [The install guide](install.md#built-in-sign-in) has a worked example and notes per provider.
+
+- **Browsers and the pod both reach the issuer URL**, at the same address.
+- **The user is one claim** of the ID token, `email` by default. If the token says that email isn't verified, sign-in is refused.
+- **Groups come from the ID token only.** Without a usable groups claim the user counts as being in no group, never as having full access.
+- **Sessions live in memory.** A pod restart signs everyone out, and so does an upgrade or a rule change. There can be 2000 at a time; after that the oldest ends.
+- **Changes in the identity provider apply at the next sign-in**, so someone removed from a group keeps their access until their session ends. Restart the pod to end every session now.
+- **"Sign out" ends the KubeLynx session only.** The identity provider may sign the same user straight back in.
+- **It needs a single replica,** which is what the chart runs.
+
+The log says `signed in user=…`, or why not: `sign-in failed reason=…`. It never holds a token, the client secret or a session ID.
 
 ## Access rules
 
@@ -58,7 +81,7 @@ Off by default, and they need a sign-in mode. The rules say which namespaces eac
 }
 ```
 
-- **A user matches** by name, by email, or by any of their groups. oauth2-proxy's user name is often an opaque ID, so list people by email. Someone in several teams sees all of their namespaces combined.
+- **A user matches** by name, by email, or by any of their groups. oauth2-proxy's user name is often an opaque ID, so list people by email. With `oidc`, the name is whatever `-auth-oidc-username-claim` holds. Someone in several teams sees all of their namespaces combined.
 - **`namespaces`** takes exact names, or a prefix ending in `*`. `payments-*` matches `payments-eu`, but not `payments`. `*` on its own is refused: list people who should see everything under `admins`.
 - **`defaultNamespaces`** is what a signed-in user in no team sees. Empty means nothing.
 - **`otherNamespaces`** is what a team sees when its traffic leaves its namespaces. `mask` (default) shows one "Other namespaces" node; `show` keeps the real name.

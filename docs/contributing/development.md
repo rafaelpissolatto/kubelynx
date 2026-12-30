@@ -32,7 +32,7 @@ Requirements: Go 1.26, Node.js with npm, Docker, [kind](https://kind.sigs.k8s.io
    go run ./cmd/kubelynx -prometheus-url https://prometheus.localhost
    ```
 
-4. Run the frontend (proxies `/api` to the backend on `:8080`):
+4. Run the frontend (proxies `/api` and `/auth` to the backend on `:8080`):
 
    ```sh
    cd web && npm install && npm run dev
@@ -62,6 +62,9 @@ To work on the UI without a cluster or backend, run `cd web && npm run dev:fixtu
 | `make port-login-proxy` | Port-forwards both, for signing in at `http://localhost:4180` as `admin@`, `backend@` or `nobody@example.com` (password `password`) |
 | `make test-login-proxy` | Fails if any other pod can reach KubeLynx |
 | `make remove-login-proxy` | Removes it, and turns sign-in off again |
+| `make deploy-oidc` | After `make deploy-kubelynx`: adds Dex and turns on KubeLynx's own sign-in, with the same users and access rules (`dev/oidc/`). Use it or the login proxy, not both |
+| `make port-oidc` | Port-forwards both, for signing in at `http://localhost:8080`. The browser must take `dex.localhost` to this machine, as Chrome and Firefox do; for others, add it to `/etc/hosts` |
+| `make remove-oidc` | Removes it, and turns sign-in off again |
 | `make lint-chart` | Runs `helm lint` on the chart, plus the chart checks in `dev/scripts/check-chart.sh` |
 | `make chart-docs` | Regenerates the chart's values reference (`charts/kubelynx/README.md`) with helm-docs |
 | `make check-chart-docs` | Fails if that reference is out of date (run in CI) |

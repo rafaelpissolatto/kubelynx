@@ -16,6 +16,8 @@ const (
 	ModeNone = "none"
 	// ModeProxy trusts the headers a login proxy in front of KubeLynx sends.
 	ModeProxy = "proxy"
+	// ModeOIDC signs users in with an OpenID Connect identity provider.
+	ModeOIDC = "oidc"
 )
 
 // User is who a sign-in mode says is making a request.
@@ -52,8 +54,8 @@ type Identity struct {
 }
 
 // NewAuthenticator returns the Authenticator for a sign-in mode, nil for
-// ModeNone. proxy is only used by ModeProxy.
-func NewAuthenticator(mode string, proxy ProxyConfig) (Authenticator, error) {
+// ModeNone. proxy is only used by ModeProxy, and idp by ModeOIDC.
+func NewAuthenticator(mode string, proxy ProxyConfig, idp OIDCConfig) (Authenticator, error) {
 	switch mode {
 	case ModeNone:
 		return nil, nil
@@ -63,8 +65,14 @@ func NewAuthenticator(mode string, proxy ProxyConfig) (Authenticator, error) {
 			return nil, err
 		}
 		return auth, nil
+	case ModeOIDC:
+		auth, err := newOIDCAuth(idp)
+		if err != nil {
+			return nil, err
+		}
+		return auth, nil
 	default:
-		return nil, fmt.Errorf("sign-in mode %q isn't available (valid: %s, %s)", mode, ModeNone, ModeProxy)
+		return nil, fmt.Errorf("sign-in mode %q isn't available (valid: %s, %s, %s)", mode, ModeNone, ModeProxy, ModeOIDC)
 	}
 }
 
@@ -101,6 +109,18 @@ func NewGate(mode string, auth Authenticator, rules *Rules) (*Gate, error) {
 	return &Gate{mode: mode, auth: auth, rules: rules}, nil
 }
 
+// SignInHandler serves /auth/ for a mode that signs users in itself, and is
+// nil for the others.
+func (g *Gate) SignInHandler() http.Handler {
+	if auth, ok := g.auth.(interface{ Handler() http.Handler }); ok {
+		return auth.Handler()
+	}
+	return nil
+}
+
+// signInHeader tells the UI, on a 401, that it can send the user to loginPath.
+const signInHeader = "KubeLynx-Sign-In"
+
 // Wrap puts the gate in front of next, which reads the result with
 // FromContext. With sign-in off every request passes, unlimited.
 func (g *Gate) Wrap(next http.Handler) http.Handler {
@@ -116,7 +136,14 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 			if err != nil {
 				// The client only learns that it isn't signed in; the reason
 				// is for whoever set up the sign-in.
-				slog.WarnContext(r.Context(), "sign-in refused", "reason", err, "remote_addr", r.RemoteAddr)
+				level := slog.LevelWarn
+				if errors.Is(err, errNoSession) {
+					level = slog.LevelDebug
+				}
+				slog.Log(r.Context(), level, "sign-in refused", "reason", err, "remote_addr", r.RemoteAddr)
+				if g.mode == ModeOIDC {
+					w.Header().Set(signInHeader, ModeOIDC)
+				}
 				http.Error(w, "sign-in required", http.StatusUnauthorized)
 				return
 			}

@@ -35,11 +35,12 @@ export function fixturesPlugin(): Plugin {
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const response = fixtures.handle({ url: req.url ?? '/', referer: req.headers.referer })
+        const response = fixtures.handle({ url: req.url ?? '/', method: req.method, referer: req.headers.referer })
         if (response === null) return next()
         res.statusCode = response.status
         res.setHeader('Content-Type', response.contentType)
         res.setHeader('Cache-Control', 'no-store')
+        for (const [name, value] of Object.entries(response.headers ?? {})) res.setHeader(name, value)
         res.end(response.body)
       })
     },

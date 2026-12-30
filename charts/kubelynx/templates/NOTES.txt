@@ -4,6 +4,9 @@ KubeLynx is starting. To open the UI:
 
   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "kubelynx.fullname" . }} 8080:{{ .Values.service.port }}
   open http://localhost:8080
+{{- else if eq $auth.mode "oidc" -}}
+KubeLynx is starting. Open it at {{ $auth.oidc.publicURL }}, once that
+address reaches {{ include "kubelynx.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}. Signing in only works there.
 {{- else -}}
 KubeLynx is starting. Open it through your login proxy, pointed at
 http://{{ include "kubelynx.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}. A port-forward skips the proxy, so
@@ -18,6 +21,12 @@ Querying Prometheus at {{ .Values.prometheus.url }}
 Sign-in is off: anyone who can reach KubeLynx sees everything. Before exposing
 it beyond the cluster network, put it behind your ingress auth or a
 NetworkPolicy, or set auth.mode.
+{{- else if eq $auth.mode "oidc" -}}
+Sign-in is on, with {{ $auth.oidc.issuerURL }}. The redirect URI to register
+there is {{ trimSuffix "/" $auth.oidc.publicURL }}/auth/callback.
+{{- if $auth.access.enabled }} Access rules are on.
+{{- else }} Access rules are off, so everyone who can sign in there sees everything.
+{{- end }}
 {{- else -}}
 Sign-in is on, through a proxy at {{ join ", " $auth.proxy.trustedProxies }}. Anyone who can connect
 from there can claim to be any user: add a NetworkPolicy that lets only the

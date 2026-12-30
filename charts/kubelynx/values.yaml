@@ -94,6 +94,8 @@ auth:
   # -- How users sign in (`--auth-mode`). `none`: no sign-in, so anyone who can
   # reach KubeLynx sees everything. `proxy`: a login proxy in front of
   # KubeLynx, such as oauth2-proxy, says who the user is in request headers.
+  # `oidc`: KubeLynx signs users in itself, with an OpenID Connect identity
+  # provider.
   mode: none
   proxy:
     # -- CIDRs the login proxy connects from (`--auth-trusted-proxies`), e.g.
@@ -112,6 +114,47 @@ auth:
     # -- Header holding the user's groups, comma-separated
     # (`--auth-groups-header`). Set it to `""` if your proxy doesn't send one.
     groupsHeader: X-Forwarded-Groups
+  oidc:
+    # -- The identity provider's issuer URL, exactly as it names itself
+    # (`--auth-oidc-issuer-url`), e.g. `https://idp.example.com`. Required with
+    # `auth.mode: oidc`. Browsers and the KubeLynx pod both connect to it.
+    issuerURL: ""
+    # -- Client ID KubeLynx is registered under (`--auth-oidc-client-id`).
+    # Required with `auth.mode: oidc`.
+    clientID: ""
+    clientSecret:
+      existingSecret:
+        # -- Secret in the release namespace holding the client secret,
+        # mounted as a file. Required with `auth.mode: oidc`. A rotated Secret
+        # applies without a restart.
+        name: ""
+        # -- Key inside that Secret holding the client secret.
+        key: client-secret
+    # -- Address users open KubeLynx at (`--auth-oidc-public-url`), e.g.
+    # `https://kubelynx.example.com`. Required with `auth.mode: oidc`. Register
+    # it with `/auth/callback` added as the redirect URI.
+    publicURL: ""
+    # -- Scopes to ask for (`--auth-oidc-scopes`). Dex and some other providers
+    # only send groups when `groups` is added.
+    scopes: [openid, email, profile]
+    # -- ID token claim that names the user in access rules
+    # (`--auth-oidc-username-claim`).
+    usernameClaim: email
+    # -- ID token claim holding the user's groups
+    # (`--auth-oidc-groups-claim`). Set it to `""` to not read one.
+    groupsClaim: groups
+    # -- How long users stay signed in (`--auth-oidc-session-lifetime`). A
+    # change to their groups applies at the next sign-in, and a pod restart
+    # signs everyone out.
+    sessionLifetime: 8h
+    ca:
+      existingConfigMap:
+        # -- ConfigMap in the release namespace with the certificate authority
+        # of a private identity provider, in PEM. Read at startup, on top of
+        # the usual public ones.
+        name: ""
+        # -- Key inside that ConfigMap holding the certificates.
+        key: ca.crt
   access:
     # -- Limit what each signed-in user sees to the namespaces below
     # (`--access-rules-file`). Needs an `auth.mode` other than `none`. The

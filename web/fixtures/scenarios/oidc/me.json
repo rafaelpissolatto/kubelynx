@@ -1,0 +1,10 @@
+{
+  "mode": "oidc",
+  "user": "sam@example.com",
+  "limited": true,
+  "hasNamespaces": true,
+  "teams": [
+    "checkout",
+    "payments"
+  ]
+}

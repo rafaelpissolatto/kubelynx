@@ -42,7 +42,7 @@ describe('fixture server', () => {
 
     expect(res.status).toBe(404)
     expect(res.body).toBe(
-      'unknown fixture "istio-problem" (valid: big, empty, flaky, istio-only, istio-problems, session-expired, signed-in-admin, signed-in-no-namespaces, signed-in-team, signed-out, small, unreachable)\n',
+      'unknown fixture "istio-problem" (valid: big, empty, flaky, istio-only, istio-problems, oidc, session-expired, signed-in-admin, signed-in-no-namespaces, signed-in-team, signed-out, small, unreachable)\n',
     )
   })
 

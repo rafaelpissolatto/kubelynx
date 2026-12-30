@@ -52,7 +52,7 @@ HTTPS_SUFFIX = $(if $(filter 443,$(GATEWAY_HTTPS_PORT)),,:$(GATEWAY_HTTPS_PORT))
         certs deploy-gateway trust-ca-windows trust-ca-wsl trust-ca-macos \
         port-prometheus port-grafana grafana-password logs-beyla clean all \
         image kind-load deploy-kubelynx port-kubelynx deploy-login-proxy port-login-proxy \
-        test-login-proxy remove-login-proxy lint-chart chart-docs check-chart-docs \
+        test-login-proxy remove-login-proxy deploy-oidc port-oidc remove-oidc lint-chart chart-docs check-chart-docs \
         scan scan-tools scan-suppressions scan-govulncheck scan-deps scan-gosec \
         scan-sast scan-secrets scan-image lint-workflows
 
@@ -300,6 +300,35 @@ remove-login-proxy:
 	kubectl delete -n $(KUBELYNX_NAMESPACE) -f dev/login-proxy/network-policy.yaml --ignore-not-found
 	helm upgrade kubelynx charts/kubelynx --namespace $(KUBELYNX_NAMESPACE) --reuse-values \
 		--set auth.mode=none --set auth.access.enabled=false --wait --timeout 2m
+
+# --- KubeLynx's own sign-in (dev/oidc/) ---
+# Adds Dex next to the KubeLynx that deploy-kubelynx installed and has
+# KubeLynx sign users in with it, under the login proxy lab's access rules.
+deploy-oidc:
+	@kubectl get secret kubelynx-oidc -n $(KUBELYNX_NAMESPACE) >/dev/null 2>&1 || \
+		kubectl create secret generic kubelynx-oidc -n $(KUBELYNX_NAMESPACE) \
+			--from-literal=client-secret=$$(openssl rand -hex 16)
+	kubectl create configmap dex-branding -n $(KUBELYNX_NAMESPACE) --dry-run=client -o yaml \
+		--from-file=dev/login-proxy/logo.svg --from-file=favicon.png=web/public/icon-192.png | \
+		kubectl apply -n $(KUBELYNX_NAMESPACE) -f -
+	sed 's|@DEX_VERSION@|$(DEX_VERSION)|' dev/oidc/dex.yaml | kubectl apply -n $(KUBELYNX_NAMESPACE) -f -
+	kubectl wait --for=condition=available deployment/dex -n $(KUBELYNX_NAMESPACE) --timeout=2m
+	helm upgrade kubelynx charts/kubelynx --namespace $(KUBELYNX_NAMESPACE) --reset-then-reuse-values \
+		--values dev/login-proxy/kubelynx-values.yaml --values dev/oidc/kubelynx-values.yaml --wait --timeout 2m
+	@echo "Run make port-oidc, then open http://localhost:8080 (users in dev/oidc/dex.yaml, password: password)"
+
+port-oidc:
+	@trap 'kill 0' EXIT; \
+	kubectl port-forward -n $(KUBELYNX_NAMESPACE) deployment/dex 5556:5556 & \
+	kubectl port-forward -n $(KUBELYNX_NAMESPACE) svc/kubelynx 8080:80 & \
+	wait
+
+# KubeLynx goes back to no sign-in.
+remove-oidc:
+	helm upgrade kubelynx charts/kubelynx --namespace $(KUBELYNX_NAMESPACE) --reuse-values \
+		--set auth.mode=none --set auth.access.enabled=false --wait --timeout 2m
+	kubectl delete -n $(KUBELYNX_NAMESPACE) -f dev/oidc/dex.yaml --ignore-not-found
+	kubectl delete -n $(KUBELYNX_NAMESPACE) configmap/dex-branding secret/kubelynx-oidc --ignore-not-found
 
 lint-chart:
 	@# A checkout's chart needs image.tag (see kubelynx.image); any tag lints.

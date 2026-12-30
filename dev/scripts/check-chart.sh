@@ -201,6 +201,48 @@ if ! render "${PROXY[@]}" --set auth.proxy.groupsHeader= | grep -qF -- '- "--aut
   fail "an empty auth.proxy.groupsHeader must reach the binary, whose own default isn't empty"
 fi
 
+# All --set-json: helm would apply a --set after the --set-json that spoils it.
+OIDC=(--set-json 'auth.mode="oidc"' --set-json 'auth.oidc.issuerURL="https://idp.example.com/"'
+  --set-json 'auth.oidc.clientID="kubelynx"' --set-json 'auth.oidc.clientSecret.existingSecret.name="idp"'
+  --set-json 'auth.oidc.publicURL="https://kubelynx.example.com"')
+if ! WITH_OIDC=$(render "${OIDC[@]}"); then
+  fail "chart doesn't render with auth.mode=oidc"
+fi
+for arg in '--auth-mode=oidc' '"--auth-oidc-issuer-url=https://idp.example.com/"' '"--auth-oidc-client-id=kubelynx"' \
+  '--auth-oidc-client-secret-file=/var/run/secrets/kubelynx/oidc/client-secret' \
+  '"--auth-oidc-public-url=https://kubelynx.example.com"' '"--auth-oidc-scopes=openid,email,profile"' \
+  '"--auth-oidc-username-claim=email"' '"--auth-oidc-groups-claim=groups"' '--auth-oidc-session-lifetime=8h'; do
+  if ! grep -qF -- "- $arg" <<<"$WITH_OIDC"; then
+    fail "auth.mode=oidc must pass $arg"
+  fi
+done
+if ! grep -q 'mountPath: /var/run/secrets/kubelynx/oidc$' <<<"$WITH_OIDC" \
+  || ! grep -q 'secretName: idp$' <<<"$WITH_OIDC" || ! grep -q 'path: client-secret$' <<<"$WITH_OIDC"; then
+  fail "the client secret's flag and mount must point at the same file"
+fi
+if grep -qE '^ *subPath:' <<<"$WITH_OIDC"; then
+  fail "the client secret is mounted with subPath; Secret rotation needs a directory mount"
+fi
+if grep -q 'oidc-ca' <<<"$WITH_OIDC"; then
+  fail "a CA file is mounted without auth.oidc.ca.existingConfigMap.name"
+fi
+if grep -qE 'oidc|client-secret' <<<"$MANIFESTS$WITH_PROXY"; then
+  fail "oidc settings rendered in another sign-in mode"
+fi
+if ! WITH_CA=$(render "${OIDC[@]}" --set auth.oidc.ca.existingConfigMap.name=corp-ca) \
+  || ! grep -q -- '- --auth-oidc-ca-file=/var/run/kubelynx/oidc-ca/ca.crt$' <<<"$WITH_CA" \
+  || ! grep -q 'mountPath: /var/run/kubelynx/oidc-ca$' <<<"$WITH_CA" || ! grep -q 'name: corp-ca$' <<<"$WITH_CA"; then
+  fail "auth.oidc.ca must be mounted where its flag points"
+fi
+for bad in 'auth.oidc.issuerURL=""' 'auth.oidc.issuerURL="idp.example.com"' 'auth.oidc.clientID=""' 'auth.oidc.clientID=1234' \
+  'auth.oidc.clientSecret.existingSecret.name=""' 'auth.oidc.publicURL=""' 'auth.oidc.publicURL="https://example.com/kubelynx"' \
+  'auth.oidc.scopes=["email"]' 'auth.oidc.scopes=[]' 'auth.oidc.usernameClaim=""' 'auth.oidc.sessionLifetime="1 day"' \
+  'auth.oidc.clientSecretValue="x"'; do
+  if render "${OIDC[@]}" --set-json "$bad" >/dev/null 2>&1; then
+    fail "chart accepted auth.mode=oidc with --set-json $bad"
+  fi
+done
+
 TEAM='{"name":"payments","groups":["payments-devs"],"namespaces":["payments","payments-*"]}'
 RULES=("${PROXY[@]}" --set auth.access.enabled=true)
 if ! WITH_RULES=$(render "${RULES[@]}" --set 'auth.access.admins.groups={platform-team}' --set-json "auth.access.teams=[$TEAM]"); then
@@ -244,6 +286,9 @@ if render "${PROXY[@]}" --set-string auth.access.enabled=false >/dev/null 2>&1; 
   fail "chart accepted the string \"false\", which counts as true in a template, for auth.access.enabled"
 fi
 # What `helm upgrade --reuse-values` from a chart without auth values sees.
+if ! NO_OIDC=$(render --set auth.oidc=null) || [[ "$NO_OIDC" != "$MANIFESTS" ]]; then
+  fail "without auth.oidc values the chart must render exactly its defaults"
+fi
 if ! NO_AUTH=$(render --set auth=null) || [[ "$NO_AUTH" != "$MANIFESTS" ]]; then
   fail "without any auth values the chart must render exactly its defaults"
 fi

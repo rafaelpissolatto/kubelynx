@@ -1,0 +1,105 @@
+# A throwaway identity provider for KubeLynx's own sign-in (auth.mode: oidc):
+# Dex with the same three users as dev/login-proxy/, password "password".
+# Applied to KubeLynx's namespace. It keeps nothing: a restart forgets every
+# session.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dex
+data:
+  config.yaml: |
+    # The browser and the KubeLynx pod must both reach Dex at this address.
+    # Browsers take *.localhost to this machine, where `make port-oidc`
+    # forwards the port. For the pod, see the Service below.
+    issuer: http://dex.localhost:5556/dex
+    storage:
+      type: memory
+    web:
+      http: 0.0.0.0:5556
+    # Dex's own light pages, with KubeLynx's name, logo and icon.
+    frontend:
+      dir: /srv/dex/web
+      issuer: KubeLynx
+      logoURL: theme/logo.svg
+    oauth2:
+      skipApprovalScreen: true
+    enablePasswordDB: true
+    staticClients:
+      - id: kubelynx
+        name: KubeLynx
+        secretEnv: KUBELYNX_CLIENT_SECRET
+        redirectURIs: ["http://localhost:8080/auth/callback"]
+    staticPasswords:
+      - email: admin@example.com
+        username: admin
+        userID: "1"
+        groups: [platform-team]
+        hashFromEnv: DEX_PASSWORD_HASH
+      - email: backend@example.com
+        username: backend
+        userID: "2"
+        groups: [everyone, backend-devs]
+        hashFromEnv: DEX_PASSWORD_HASH
+      - email: nobody@example.com
+        username: nobody
+        userID: "3"
+        groups: [everyone]
+        hashFromEnv: DEX_PASSWORD_HASH
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: dex
+spec:
+  selector:
+    matchLabels: {app: dex}
+  template:
+    metadata:
+      labels: {app: dex}
+    spec:
+      # With the Service below, the pod is dex.localhost.<namespace>.svc, which
+      # is where the DNS search path of pods here leads "dex.localhost".
+      hostname: dex
+      subdomain: localhost
+      containers:
+        - name: dex
+          image: docker.io/dexidp/dex:@DEX_VERSION@
+          args: [dex, serve, /etc/dex/config.yaml]
+          env:
+            - name: DEX_PASSWORD_HASH
+              # bcrypt of "password", from Dex's own example config.
+              value: "$2a$10$2b2cU8CPhOTaGrs1HRQuAueS7JTT5ZHsHSzYiFPm1leZck7Mc8T4W"
+            - name: KUBELYNX_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef: {name: kubelynx-oidc, key: client-secret}
+          ports:
+            - containerPort: 5556
+          readinessProbe:
+            httpGet: {path: /dex/healthz, port: 5556}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/dex
+            - name: branding
+              mountPath: /srv/dex/web/themes/light/logo.svg
+              subPath: logo.svg
+            - name: branding
+              mountPath: /srv/dex/web/themes/light/favicon.png
+              subPath: favicon.png
+      volumes:
+        - name: config
+          configMap: {name: dex}
+        # From dev/login-proxy/logo.svg and web/public/, by `make deploy-oidc`.
+        - name: branding
+          configMap: {name: dex-branding}
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: localhost
+spec:
+  clusterIP: None
+  selector: {app: dex}
+  ports:
+    - port: 5556

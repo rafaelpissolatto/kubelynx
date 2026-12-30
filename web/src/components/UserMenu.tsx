@@ -1,9 +1,10 @@
-import type { Me } from '../lib/session'
+import { useState } from 'react'
+import { signOut, type Me } from '../lib/session'
 import { HeaderMenu, HeaderMenuSection } from './HeaderMenu'
 
 // Who is signed in, and why they see what they see. App.tsx renders it only
-// with sign-in on. There is no "Sign out": with a login proxy, the session
-// belongs to the proxy.
+// with sign-in on. "Sign out" needs a session of KubeLynx's own: with a login
+// proxy, the session belongs to the proxy.
 export function UserMenu({ me }: { me: Me }) {
   return (
     <HeaderMenu label={me.user} name={`Signed in as ${me.user}`} align="end">
@@ -24,6 +25,31 @@ export function UserMenu({ me }: { me: Me }) {
           {me.limited ? (me.hasNamespaces ? 'Only your namespaces' : 'No namespaces') : 'All namespaces'}
         </p>
       </HeaderMenuSection>
+      {me.mode === 'oidc' && <SignOut />}
     </HeaderMenu>
+  )
+}
+
+function SignOut() {
+  const [state, setState] = useState<'idle' | 'busy' | 'failed'>('idle')
+  return (
+    <div className="header-menu__section">
+      <button
+        type="button"
+        className="header-control"
+        disabled={state === 'busy'}
+        onClick={() => {
+          setState('busy')
+          signOut().catch(() => setState('failed'))
+        }}
+      >
+        Sign out
+      </button>
+      {state === 'failed' && (
+        <p className="header-menu__hint" role="alert">
+          Couldn&apos;t sign out, so you&apos;re still signed in. Try again.
+        </p>
+      )}
+    </div>
   )
 }
