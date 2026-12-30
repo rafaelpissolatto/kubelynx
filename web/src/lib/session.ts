@@ -64,8 +64,12 @@ const LAYOUT_PREFIXES = [
   'kubelynx.collapsedNamespaces.',
 ]
 
-// Call before anything reads a saved layout. Does nothing with sign-in off.
+// Who this page saves layouts for; null with sign-in off.
+let layoutOwner: string | null = null
+
+// Call before anything reads a saved layout. Clears nothing with sign-in off.
 export function claimSavedLayouts(me: Me): void {
+  layoutOwner = me.mode === 'none' ? null : me.user
   if (me.mode === 'none') return
   try {
     if (localStorage.getItem(LAYOUT_OWNER_KEY) === me.user) return
@@ -74,6 +78,13 @@ export function claimSavedLayouts(me: Me): void {
   } catch {
     // Without storage there is nothing saved to clear.
   }
+}
+
+// Whether this page may still save layouts. Signing out removes the owner, and
+// another user signing in replaces it, in every tab at once. May throw, like
+// any use of localStorage.
+export function ownsSavedLayouts(): boolean {
+  return layoutOwner === null || localStorage.getItem(LAYOUT_OWNER_KEY) === layoutOwner
 }
 
 function clearSavedLayouts(): void {

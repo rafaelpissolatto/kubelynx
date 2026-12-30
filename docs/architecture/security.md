@@ -30,7 +30,7 @@ The rules are enforced in the backend, in two places:
 - **One gate in front of all of `/api/`** (`internal/access`) finds the user and works out their namespaces. A handler that isn't behind it sees no namespaces at all, so a mistake hides data instead of leaking it.
 - **`internal/topology` applies those namespaces twice:** in the PromQL, and again on every sample that comes back. A denied request never reaches Prometheus, and is logged with the user and the namespaces they asked for.
 
-Layouts are saved in the browser's `localStorage`, under namespace and Workload names. With sign-in on, the UI clears them when a different user signs in on that browser, and on "Sign out".
+Layouts are saved in the browser's `localStorage`, under namespace and Workload names. With sign-in on, the UI clears them when a different user signs in on that browser, and on "Sign out". After that, no open tab saves the old user's layouts again.
 
 ## Credentials for Prometheus
 

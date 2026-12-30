@@ -1,4 +1,5 @@
 import type { EdgeRoute } from './edgeRoute'
+import { ownsSavedLayouts } from './session'
 
 // Persists manually-dragged (and auto-anchored) node positions so a
 // background refresh or an unrelated filter change doesn't wipe out a
@@ -8,6 +9,12 @@ import type { EdgeRoute } from './edgeRoute'
 // protocol filter only changes which edges are shown, not the node set, so
 // positions stay valid across it.
 export type NodePositionMap = Record<string, { x: number; y: number }>
+
+// Every save goes through here. After a sign-out, a load still in progress or
+// another tab must not put back the names that were just cleared.
+function save(key: string, value: string): void {
+  if (ownsSavedLayouts()) localStorage.setItem(key, value)
+}
 
 const STORAGE_PREFIX = 'kubelynx.nodePositions.'
 
@@ -55,7 +62,7 @@ export function loadBandShape(namespaceKey: string): string | null {
 
 export function saveBandShape(namespaceKey: string, shapeKey: string | null): void {
   try {
-    if (shapeKey) localStorage.setItem(`${SHAPE_STORAGE_PREFIX}${namespaceKey}`, shapeKey)
+    if (shapeKey) save(`${SHAPE_STORAGE_PREFIX}${namespaceKey}`, shapeKey)
   } catch {
     // Without it a reload just picks the best shape afresh.
   }
@@ -78,7 +85,7 @@ export function loadNodePositions(scopeKey: string): NodePositionMap {
 
 export function saveNodePositions(scopeKey: string, positions: NodePositionMap): void {
   try {
-    localStorage.setItem(storageKey(scopeKey), JSON.stringify(positions))
+    save(storageKey(scopeKey), JSON.stringify(positions))
   } catch {
     // Persistence is a nice-to-have; losing it silently is fine.
   }
@@ -142,7 +149,7 @@ export function loadEdgeRoutes(scopeKey: string): Map<string, EdgeRoute> {
 
 export function saveEdgeRoutes(scopeKey: string, routes: Map<string, EdgeRoute>): void {
   try {
-    localStorage.setItem(routesStorageKey(scopeKey), JSON.stringify(Object.fromEntries([...routes].filter(([, route]) => !route.byRouter))))
+    save(routesStorageKey(scopeKey), JSON.stringify(Object.fromEntries([...routes].filter(([, route]) => !route.byRouter))))
   } catch {
     // Without it, routes just fall back to the floating elbow sooner.
   }
@@ -164,7 +171,7 @@ export function saveCollapsedNamespaces(namespaceKey: string, collapsed: Readonl
   try {
     const key = `${COLLAPSED_STORAGE_PREFIX}${namespaceKey}`
     if (collapsed.size === 0) localStorage.removeItem(key)
-    else localStorage.setItem(key, JSON.stringify([...collapsed].sort()))
+    else save(key, JSON.stringify([...collapsed].sort()))
   } catch {
     // Without it a reload just shows every namespace expanded.
   }

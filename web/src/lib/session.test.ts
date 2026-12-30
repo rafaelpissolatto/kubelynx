@@ -44,6 +44,7 @@ describe('checkSession', () => {
 describe('claimSavedLayouts', () => {
   beforeEach(() => {
     localStorage.clear()
+    claimSavedLayouts(NO_SIGN_IN)
     saveNodePositions('payments|auto', { 'payments/api': { x: 1, y: 2 } })
     saveEdgeRoutes('payments|auto', new Map())
     saveBandShape('payments', 'rows2')
@@ -66,6 +67,21 @@ describe('claimSavedLayouts', () => {
     saveNodePositions('payments|auto', { 'payments/api': { x: 1, y: 2 } })
     claimSavedLayouts(me('ana'))
     expect(loadNodePositions('payments|auto')).toEqual({ 'payments/api': { x: 1, y: 2 } })
+  })
+
+  it.each([
+    ['signs out', () => localStorage.removeItem('kubelynx.layoutOwner')],
+    ['is replaced by another', () => localStorage.setItem('kubelynx.layoutOwner', 'bo')],
+  ])('saves nothing more once the user %s, even in another tab', (_name, inAnotherTab) => {
+    claimSavedLayouts(me('ana'))
+    inAnotherTab()
+
+    saveNodePositions('payments|auto', { 'payments/api': { x: 1, y: 2 } })
+    saveEdgeRoutes('payments|auto', new Map())
+    saveBandShape('payments', 'rows2')
+    saveCollapsedNamespaces('payments', new Set(['payments']))
+
+    expect(JSON.stringify({ ...localStorage })).not.toContain('payments')
   })
 
   it('touches nothing with sign-in off', () => {
