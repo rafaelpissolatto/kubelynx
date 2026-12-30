@@ -1019,6 +1019,21 @@ describe('App flow selection by keyboard (issue #146)', () => {
   })
 })
 
+describe('App graph is read-only', () => {
+  it.each(['Backspace', 'Delete'])('%s leaves a selected workload on the graph', async (key) => {
+    const user = await renderLoadedGraph()
+    const nodes = () => [...document.querySelectorAll('.react-flow__node-workload')].map((node) => node.getAttribute('data-id'))
+    const before = nodes()
+    act(() => document.querySelector<HTMLElement>('.react-flow__node-workload')!.focus())
+    await user.keyboard('{Enter}')
+    expect(document.querySelector('.react-flow__node-workload.selected')).not.toBeNull()
+
+    await user.keyboard(`{${key}}`)
+    expect(nodes()).toEqual(before)
+    expect(document.querySelector('.react-flow__node-workload.selected')).not.toBeNull()
+  })
+})
+
 // Issue #126: layout runs in a worker, so other clicks land while it does.
 describe('App layout in flight', () => {
   type Request = { id: number; graph: { id: string; children: { id: string }[] } }

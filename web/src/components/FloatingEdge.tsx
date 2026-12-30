@@ -413,7 +413,10 @@ export function FloatingEdge({ id, source, target, style, label, selected, data 
   const badgeCount = (security ? 1 : 0) + (severity ? 1 : 0)
   const badge: BadgePlacement | null =
     badgeCount > 0 ? { x: labelX, y: labelY, labelShown: !!showLabel, count: badgeCount } : null
-  const lineStyle = severity ? { ...style, strokeWidth: ERROR_STROKE_WIDTH[severity] } : style
+  // --line-scale (App.css) holds a selected or focused line at this width on
+  // screen when zoomed out.
+  const strokeWidth = severity ? ERROR_STROKE_WIDTH[severity] : EDGE_STROKE_WIDTH
+  const lineStyle = { ...style, strokeWidth: `calc(${strokeWidth}px * var(--line-scale, 1))` }
 
   return (
     <g

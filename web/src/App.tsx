@@ -1664,6 +1664,8 @@ function App() {
                       minZoom={Math.min(stackedLayout ? STACKED_MIN_ZOOM : DEFAULT_MIN_ZOOM, revealedZoom)}
                       proOptions={{ hideAttribution: true }}
                       selectNodesOnDrag={false}
+                      // The graph shows what was observed: nothing on it can be deleted.
+                      deleteKeyCode={null}
                       onNodesChange={handleNodesChange}
                       onEdgeClick={handleEdgeClick}
                       onPaneClick={clearSelection}
