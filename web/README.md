@@ -24,6 +24,11 @@ To run it against a real cluster, see [docs/contributing/development.md](../docs
 | `empty` | No flows and no namespaces: the empty state |
 | `unreachable` | Prometheus is down: every endpoint that queries it returns 502 |
 | `flaky` | Same data as `small`, but topology fails in bursts: 2 successes, then 3 failures. Add `&refreshInterval=1000` to see the refresh warning appear and clear quickly. The count is shared by every tab on the dev server |
+| `signed-in-admin` | Same data as `istio-problems`, signed in as an admin who sees everything |
+| `signed-in-team` | The same cluster for a user limited to `payments` and `shop`: the rest is one "Other namespaces" node. Any other namespace in the URL is refused, so add `&namespace=shop,data` to see the notice |
+| `signed-in-no-namespaces` | Signed in, with no namespaces assigned |
+| `session-expired` | `signed-in-team` until the 4th topology load, then 401. Add `&refreshInterval=1000` to get there quickly. "Sign in again" starts over |
+| `signed-out` | Every request is a 401 |
 
 An unknown name gets a 404 that lists the valid names, and the banner turns red.
 
@@ -33,7 +38,7 @@ How it works:
 
 - `fixtures/plugin.ts` is a Vite plugin. It's registered only in `--mode fixtures`, and only for the dev server. Production builds don't contain it; `fixtures/build.test.ts` checks that.
 - `fixtures/server.ts` maps each request to a response. It reads the scenario from `?fixture=` in the page URL, sent in the `Referer` header, so the app's code doesn't change. The app keeps `fixture` when it writes its own URL parameters (`src/lib/viewUrl.ts`).
-- Files are named `scenarios/<name>/<endpoint>[.<source>].json`. A file not found there is read from `shared/`. Each file has the backend's response shape. `internal/api/fixtures_contract_test.go` decodes each one into the Go type and rejects unknown fields, so a backend change that breaks a fixture fails `go test`.
+- Files are named `scenarios/<name>/<endpoint>[.<source>].json`. A file not found there is read from the scenario it builds on, if any (`SCENARIO_DATA`), then from `shared/`. Each file has the backend's response shape. `internal/api/fixtures_contract_test.go` decodes each one into the Go type and rejects unknown fields, so a backend change that breaks a fixture fails `go test`.
 - `fixtures/big.ts` generates `big` from a fixed seed. After changing it, run `npm run fixtures:big` and commit the output; a test fails if the committed files don't match.
 
 To add a scenario:

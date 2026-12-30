@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
 const testRules = `{
@@ -71,6 +73,18 @@ func TestResolve(t *testing.T) {
 	}
 }
 
+func TestScopeEmpty(t *testing.T) {
+	for name, scope := range map[string]topology.Scope{
+		"full":        topology.FullScope(),
+		"names only":  topology.LimitedScope([]string{"a"}, nil, false),
+		"prefix only": topology.LimitedScope(nil, []string{"a-"}, false),
+	} {
+		if scope.Empty() {
+			t.Errorf("%s: Empty() = true, want false", name)
+		}
+	}
+}
+
 func TestResolve_PrefixAlone(t *testing.T) {
 	scope, _ := mustParse(t, `{"teams":[{"name":"a","users":["u"],"namespaces":["payments-*"]}]}`).resolve(User{Name: "u"})
 	for ns, want := range map[string]bool{"payments-eu": true, "payments": false, "xpayments-eu": false} {
@@ -85,7 +99,7 @@ func TestResolve_DeniesByDefault(t *testing.T) {
 	if rules.OtherNamespaces != OthersMask {
 		t.Errorf("OtherNamespaces = %q, want %q", rules.OtherNamespaces, OthersMask)
 	}
-	if scope, _ := rules.resolve(User{Name: "u"}); !scope.Limited() || scope.Allows("default") {
+	if scope, _ := rules.resolve(User{Name: "u"}); !scope.Limited() || !scope.Empty() || scope.Allows("default") {
 		t.Error("empty rules must show nothing")
 	}
 }

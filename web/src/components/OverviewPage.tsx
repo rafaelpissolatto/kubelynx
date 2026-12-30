@@ -14,6 +14,8 @@ interface OverviewPageProps {
   errorThresholds: ErrorThresholds
   refreshIntervalMs: number
   paused: boolean
+  // Access rules leave some namespaces out of these numbers.
+  limited?: boolean
   onRetry: () => void
 }
 
@@ -28,7 +30,7 @@ interface Stat {
 // /api/topology?namespace=<all> response, plus the traffic history charts.
 // The Graph tab is untouched — this is a second view over the same data,
 // not a second polling loop.
-export function OverviewPage({ state, source, errorThresholds, refreshIntervalMs, paused, onRetry }: OverviewPageProps) {
+export function OverviewPage({ state, source, errorThresholds, refreshIntervalMs, paused, limited = false, onRetry }: OverviewPageProps) {
   const stats = useMemo(
     () => (state.status === 'ready' ? overviewStats(state.graph, source, errorThresholds) : null),
     [state, source, errorThresholds],
@@ -69,8 +71,13 @@ export function OverviewPage({ state, source, errorThresholds, refreshIntervalMs
         <header className="overview__header">
           <h2 className="overview__title">Cluster overview</h2>
           <p className="overview__subtitle">
-            All namespaces · {sourceLabel(source)} telemetry
+            {limited ? 'All my namespaces' : 'All namespaces'} · {sourceLabel(source)} telemetry
           </p>
+          {limited && (
+            <p className="overview__subtitle">
+              These numbers cover only traffic to or from your namespaces, not the whole cluster.
+            </p>
+          )}
         </header>
 
         {state.status === 'loading' && (
@@ -108,7 +115,7 @@ export function OverviewPage({ state, source, errorThresholds, refreshIntervalMs
                 {sourceLabel(source)} doesn&apos;t report errors or mTLS, so those counts are hidden.
               </p>
             )}
-            {stats.flows === 0 && <p className="overview__note">No flows observed cluster-wide right now.</p>}
+            {stats.flows === 0 && <p className="overview__note">No flows observed {limited ? 'in your namespaces' : 'cluster-wide'} right now.</p>}
 
             <TrafficCharts source={source} refreshIntervalMs={refreshIntervalMs} paused={paused} />
           </>

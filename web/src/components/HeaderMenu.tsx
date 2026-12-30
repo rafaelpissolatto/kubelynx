@@ -4,6 +4,8 @@ import { restoreFocus, useDismiss, type DismissReason } from '../lib/useDismiss'
 interface HeaderMenuProps {
   // Visible trigger text, e.g. "Settings". Also names the panel.
   label: string
+  // Its accessible name, where the text alone doesn't say what the menu is.
+  name?: string
   // Which trigger edge the panel lines up with; 'end' keeps a menu at the
   // right of the header from running off-screen.
   align?: 'start' | 'end'
@@ -15,7 +17,7 @@ interface HeaderMenuProps {
 // because the panels hold ordinary form-like controls (chip groups) that
 // keep their own Tab order. Settings ▾ uses it; Display ▾ (#76) is meant to
 // as well, so both behave identically.
-export function HeaderMenu({ label, align = 'start', children }: HeaderMenuProps) {
+export function HeaderMenu({ label, name = label, align = 'start', children }: HeaderMenuProps) {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -35,16 +37,17 @@ export function HeaderMenu({ label, align = 'start', children }: HeaderMenuProps
         className="header-control header-menu__trigger"
         aria-expanded={open}
         aria-controls={panelId}
+        aria-label={name}
         onClick={() => setOpen((o) => !o)}
       >
-        {label}
+        <span className="header-menu__label">{label}</span>
         <ChevronDown />
       </button>
       <div
         id={panelId}
         className={`header-menu__panel header-menu__panel--${align}`}
         role="group"
-        aria-label={label}
+        aria-label={name}
         hidden={!open}
       >
         {children}

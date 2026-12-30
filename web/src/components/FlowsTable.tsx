@@ -1,5 +1,5 @@
 import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { flowId, type Flow } from '../lib/topology'
+import { flowId, flowLabel, type Flow } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { matchesFlowFilter } from '../lib/flowFilter'
 import { mtlsDescription, mtlsStatusText, securityGlyphVariant, sourceReportsSecurity } from '../lib/flowSecurity'
@@ -200,7 +200,7 @@ export function FlowsTable({
                   >
                     <td
                       className="flows-table__cell flows-table__flow-cell"
-                      title={`${flow.source} → ${flow.target}`}
+                      title={flowLabel(flow)}
                     >
                       {/* No onClick: its click, from a key or a pointer, reaches the row's. */}
                       <button
@@ -211,7 +211,7 @@ export function FlowsTable({
                         onFocus={() => setFocusedId(id)}
                         onKeyDown={(event) => handleRowKeyDown(event, start + i)}
                       >
-                        {flow.source} → {flow.target}
+                        {flowLabel(flow)}
                       </button>
                     </td>
                     <td className="flows-table__cell">{flow.port || '—'}</td>

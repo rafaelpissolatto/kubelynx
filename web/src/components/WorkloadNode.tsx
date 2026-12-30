@@ -4,6 +4,8 @@ import type { WorkloadNodeData } from '../lib/layout'
 import { isCollapsedNodeId } from '../lib/namespaceCollapse'
 import { NamespaceCollapseContext } from '../lib/namespaceCollapseContext'
 
+const MASKED_NODE_TITLE = 'Workloads in namespaces you don’t have access to, shown as one box'
+
 export type WorkloadNodeType = { data: WorkloadNodeData }
 
 export function WorkloadNode({ data }: NodeProps & WorkloadNodeType) {
@@ -31,6 +33,15 @@ export function WorkloadNode({ data }: NodeProps & WorkloadNodeType) {
             Expand
           </button>
         </div>
+        <Handle type="source" position={Position.Right} className="workload-node__handle" />
+      </div>
+    )
+  }
+  if (workload.masked) {
+    return (
+      <div className="workload-node workload-node--masked" title={MASKED_NODE_TITLE}>
+        <Handle type="target" position={Position.Left} className="workload-node__handle" />
+        <div className="workload-node__name">{workload.name}</div>
         <Handle type="source" position={Position.Right} className="workload-node__handle" />
       </div>
     )

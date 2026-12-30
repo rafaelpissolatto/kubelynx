@@ -1,4 +1,4 @@
-import type { Flow } from './topology'
+import { nodeLabel, type Flow } from './topology'
 
 // Case-insensitive substring match against a flow's source and/or
 // destination workload ID (namespace/name), used by FlowsTable's text
@@ -6,5 +6,5 @@ import type { Flow } from './topology'
 export function matchesFlowFilter(flow: Flow, query: string): boolean {
   const needle = query.trim().toLowerCase()
   if (!needle) return true
-  return flow.source.toLowerCase().includes(needle) || flow.target.toLowerCase().includes(needle)
+  return [flow.source, flow.target].some((id) => nodeLabel(id).toLowerCase().includes(needle))
 }

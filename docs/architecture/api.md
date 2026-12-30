@@ -90,10 +90,10 @@ Operator settings the UI needs ([ADR 0004](../adr/0004-runtime-config-endpoint.m
 
 ## `GET /api/me`
 
-The sign-in mode and who the user is: their email if the login proxy sends one, otherwise their name. `limited` means access rules leave some namespaces out. With sign-in off:
+The sign-in mode and who the user is: their email if the login proxy sends one, otherwise their name. `limited` means access rules leave some namespaces out, and `hasNamespaces` is `false` when they leave out all of them. With sign-in off:
 
 ```json
-{"mode": "none", "user": "", "limited": false, "teams": []}
+{"mode": "none", "user": "", "limited": false, "hasNamespaces": true, "teams": []}
 ```
 
 ## `GET /healthz`

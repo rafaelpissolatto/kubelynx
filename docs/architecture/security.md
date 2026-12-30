@@ -21,6 +21,8 @@ The rules are enforced in the backend, in two places:
 - **One gate in front of all of `/api/`** (`internal/access`) finds the user and works out their namespaces. A handler that isn't behind it sees no namespaces at all, so a mistake hides data instead of leaking it.
 - **`internal/topology` applies those namespaces twice:** in the PromQL, and again on every sample that comes back. A denied request never reaches Prometheus, and is logged with the user and the namespaces they asked for.
 
+Layouts are saved in the browser's `localStorage`, under namespace and Workload names. With sign-in on, the UI clears them when a different user signs in on that browser.
+
 ## Credentials for Prometheus
 
 Bearer tokens and Basic-auth passwords come **only from files** (mounted Secrets), re-read on every request, so rotation needs no restart ([ADR 0005](../adr/0005-prometheus-credentials-from-files.md)):

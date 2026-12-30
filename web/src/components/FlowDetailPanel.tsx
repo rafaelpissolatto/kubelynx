@@ -1,4 +1,4 @@
-import type { Flow } from '../lib/topology'
+import { flowLabel, isMaskedFlow, type Flow } from '../lib/topology'
 import { formatRate } from '../lib/format'
 import { mtlsDescription, mtlsStatusText, securityGlyphVariant } from '../lib/flowSecurity'
 import { errorPercentText, errorRateText, outcomeRows } from '../lib/flowErrors'
@@ -27,7 +27,7 @@ export function FlowDetailPanel({ flow }: FlowDetailPanelProps) {
   return (
     <div className="flow-detail">
       <div className="flow-detail__title">
-        {flow.source} → {flow.target}
+        {flowLabel(flow)}
       </div>
       <div className="flow-detail__meta">
         {isMergedFlow(flow)
@@ -58,6 +58,10 @@ export function FlowDetailPanel({ flow }: FlowDetailPanelProps) {
       )}
       {isMergedFlow(flow) ? (
         <p className="flow-detail__note">Select one of its flows above to see the PromQL query behind it.</p>
+      ) : isMaskedFlow(flow) ? (
+        <p className="flow-detail__note">
+          No PromQL query here: one end is in a namespace you don&apos;t have access to, and the query would name it.
+        </p>
       ) : (
         <pre className="flow-detail__query">{flow.query}</pre>
       )}

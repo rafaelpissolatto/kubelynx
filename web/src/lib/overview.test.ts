@@ -33,6 +33,12 @@ const graph: Graph = {
 }
 
 describe('overviewStats', () => {
+  it('counts the "Other namespaces" node as neither a namespace nor a workload', () => {
+    const masked = { id: 'other-namespaces', name: 'Other namespaces', namespace: '', masked: true }
+    const stats = overviewStats({ ...graph, nodes: [...graph.nodes, masked] }, 'beyla', DEFAULT_ERROR_THRESHOLDS)
+    expect(stats).toMatchObject({ namespaces: 2, workloads: 3 })
+  })
+
   it('counts namespaces, workloads and flows from the graph', () => {
     const stats = overviewStats(graph, 'istio', DEFAULT_ERROR_THRESHOLDS)
     expect(stats.namespaces).toBe(2)

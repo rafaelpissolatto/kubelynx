@@ -11,6 +11,8 @@ interface SecurityLegendProps {
   styles: readonly LegendStyle[]
   errorSeverities: readonly ErrorSeverity[]
   errorThresholds: ErrorThresholds
+  // The "Other namespaces" node is on the canvas (a limited user only).
+  masked?: boolean
   // Whether the legend starts expanded. App.tsx starts it collapsed on the
   // stacked phone layout (#97), where an open legend would cover edges.
   defaultOpen: boolean
@@ -32,14 +34,15 @@ const TEXT: Record<LegendStyle, string> = {
 // canvas; real text sits beside each sample, not icons alone. A native
 // <details> disclosure, so it can be folded out of the way (keyboard and
 // screen reader support come with the element).
-export function SecurityLegend({ styles, errorSeverities, errorThresholds, defaultOpen }: SecurityLegendProps) {
+export function SecurityLegend({ styles, errorSeverities, errorThresholds, masked = false, defaultOpen }: SecurityLegendProps) {
   const [open, setOpen] = useState(defaultOpen)
-  if (styles.length === 0 && errorSeverities.length === 0) return null
+  if (styles.length === 0 && errorSeverities.length === 0 && !masked) return null
+  const title = masked ? 'Legend' : 'Edge legend'
   return (
     <Panel position="top-right" className="security-legend">
       <details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary className="security-legend__summary">Edge legend</summary>
-        <ul className="security-legend__list" aria-label="Edge legend">
+        <summary className="security-legend__summary">{title}</summary>
+        <ul className="security-legend__list" aria-label={title}>
           {styles.map((style) => (
             <li key={style} className="security-legend__row">
               <EdgeLegendSample variant={style === 'plain' ? null : style} />
@@ -56,6 +59,12 @@ export function SecurityLegend({ styles, errorSeverities, errorThresholds, defau
               </span>
             </li>
           ))}
+          {masked && (
+            <li className="security-legend__row">
+              <span className="security-legend__masked-sample" aria-hidden="true" />
+              <span>Other namespaces (no access)</span>
+            </li>
+          )}
         </ul>
       </details>
     </Panel>

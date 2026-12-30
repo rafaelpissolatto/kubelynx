@@ -249,7 +249,7 @@ helm upgrade kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X
 
 ## Sign-in and team access
 
-Both are off by default. If you already run a login proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/), KubeLynx can take the user and groups from it, and optionally limit each team to its own namespaces. The UI isn't adapted to this yet (#159): it doesn't show who is signed in, and someone without the `default` namespace has to pick one of theirs first.
+Both are off by default. If you already run a login proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/), KubeLynx can take the user and groups from it, and optionally limit each team to its own namespaces. The UI then shows who is signed in, opens on a namespace they can see, and offers to sign in again when their session ends.
 
 **1. Point the proxy at KubeLynx.** For oauth2-proxy 7.13.0 or later, on top of your provider's settings:
 
