@@ -13,7 +13,9 @@
 {{- $protocolPorts := .Values.protocol.ports }}
 {{- $auth := include "kubelynx.auth" . | fromJson }}
 {{- include "kubelynx.checkAuth" . }}
-{{- $hasMounts := or $tokenSecret.name $basicAuth.existingSecret.name $tcpAllowlist $protocolPorts $auth.access.enabled }}
+{{- $oidc := eq $auth.mode "oidc" }}
+{{- $oidcCA := and $oidc (dig "existingConfigMap" "name" "" ($auth.oidc.ca | default dict)) }}
+{{- $hasMounts := or $oidc $tokenSecret.name $basicAuth.existingSecret.name $tcpAllowlist $protocolPorts $auth.access.enabled }}
 {{- $refreshInterval := toString .Values.refreshInterval }}
 {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$" $refreshInterval) }}
 {{- fail (printf "refreshInterval must be a Go duration such as 15s or 1m30s, got %q" $refreshInterval) }}
@@ -71,7 +73,7 @@ spec:
         {{- toYaml . | nindent 8 }}
         {{- end }}
     spec:
-      # KubeLynx only talks to Prometheus, never the Kubernetes API: no RBAC,
+      # KubeLynx never talks to the Kubernetes API: no RBAC,
       # and no ServiceAccount token mounted into the pod.
       automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
@@ -113,6 +115,19 @@ spec:
             - {{ printf "--auth-user-header=%s" $auth.proxy.userHeader | quote }}
             - {{ printf "--auth-email-header=%s" ($auth.proxy.emailHeader | default "") | quote }}
             - {{ printf "--auth-groups-header=%s" ($auth.proxy.groupsHeader | default "") | quote }}
+            {{- end }}
+            {{- if $oidc }}
+            - {{ printf "--auth-oidc-issuer-url=%s" $auth.oidc.issuerURL | quote }}
+            - {{ printf "--auth-oidc-client-id=%s" $auth.oidc.clientID | quote }}
+            - --auth-oidc-client-secret-file=/var/run/secrets/kubelynx/oidc/client-secret
+            - {{ printf "--auth-oidc-public-url=%s" $auth.oidc.publicURL | quote }}
+            - {{ printf "--auth-oidc-scopes=%s" (join "," $auth.oidc.scopes) | quote }}
+            - {{ printf "--auth-oidc-username-claim=%s" $auth.oidc.usernameClaim | quote }}
+            - {{ printf "--auth-oidc-groups-claim=%s" ($auth.oidc.groupsClaim | default "") | quote }}
+            - --auth-oidc-session-lifetime={{ $auth.oidc.sessionLifetime }}
+            {{- end }}
+            {{- if $oidcCA }}
+            - --auth-oidc-ca-file=/var/run/kubelynx/oidc-ca/ca.crt
             {{- end }}
             {{- if $auth.access.enabled }}
             - --access-rules-file=/var/run/kubelynx/access/access-rules.json
@@ -160,6 +175,16 @@ spec:
               mountPath: /var/run/kubelynx/protocol
               readOnly: true
             {{- end }}
+            {{- if $oidc }}
+            - name: oidc-client-secret
+              mountPath: /var/run/secrets/kubelynx/oidc
+              readOnly: true
+            {{- end }}
+            {{- if $oidcCA }}
+            - name: oidc-ca
+              mountPath: /var/run/kubelynx/oidc-ca
+              readOnly: true
+            {{- end }}
             {{- if $auth.access.enabled }}
             - name: access-rules
               mountPath: /var/run/kubelynx/access
@@ -199,6 +224,22 @@ spec:
             items:
               - key: ports.json
                 path: ports.json
+        {{- end }}
+        {{- if $oidc }}
+        - name: oidc-client-secret
+          secret:
+            secretName: {{ $auth.oidc.clientSecret.existingSecret.name }}
+            items:
+              - key: {{ $auth.oidc.clientSecret.existingSecret.key | default "client-secret" }}
+                path: client-secret
+        {{- end }}
+        {{- if $oidcCA }}
+        - name: oidc-ca
+          configMap:
+            name: {{ $oidcCA }}
+            items:
+              - key: {{ $auth.oidc.ca.existingConfigMap.key | default "ca.crt" }}
+                path: ca.crt
         {{- end }}
         {{- if $auth.access.enabled }}
         - name: access-rules

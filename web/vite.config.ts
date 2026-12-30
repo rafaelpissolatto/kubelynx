@@ -17,6 +17,7 @@ export default defineConfig(async ({ mode }) => {
         : {
             // Forwards to `go run ./cmd/kubelynx` during local development.
             '/api': 'http://localhost:8080',
+            '/auth': 'http://localhost:8080',
           },
     },
     test: {

@@ -1,0 +1,14 @@
+# KubeLynx signing users in itself, with the Dex in dex.yaml. The access rules
+# come from dev/login-proxy/kubelynx-values.yaml, which `make deploy-oidc`
+# passes first.
+auth:
+  mode: oidc
+  oidc:
+    issuerURL: http://dex.localhost:5556/dex
+    clientID: kubelynx
+    clientSecret:
+      existingSecret:
+        name: kubelynx-oidc
+    publicURL: http://localhost:8080
+    # Dex only sends groups when asked to.
+    scopes: [openid, email, profile, groups]

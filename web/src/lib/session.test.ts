@@ -21,14 +21,18 @@ describe('checkSession', () => {
   })
 
   it.each([
-    ['a 401', { status: 401 }, 'signed-out'],
-    ['a redirect to a sign-in page', { status: 0, type: 'opaqueredirect' as const }, 'intercepted'],
+        ['a redirect to a sign-in page', { status: 0, type: 'opaqueredirect' as const }, 'intercepted'],
     ['a 403 sign-in page', { status: 403 }, 'intercepted'],
     ['a sign-in page', { ok: true, status: 200, json: async () => JSON.parse('<html>') }, 'intercepted'],
     ['a 502', { ok: false, status: 502 }, 'unavailable'],
   ])('tells %s apart', async (_name, res, status) => {
     answer(res)
     expect(await checkSession()).toEqual({ status })
+  })
+
+  it.each([['oidc', true], [null, false]])('knows from a 401 whether it can sign in there (%s)', async (header, canSignIn) => {
+    answer({ status: 401, headers: new Headers(header ? { 'KubeLynx-Sign-In': header } : {}) })
+    expect(await checkSession()).toEqual({ status: 'signed-out', canSignIn })
   })
 
   it('reports a network failure as unavailable, not as signed out', async () => {

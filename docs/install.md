@@ -249,7 +249,65 @@ helm upgrade kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X
 
 ## Sign-in and team access
 
-Both are off by default. If you already run a login proxy such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/), KubeLynx can take the user and groups from it, and optionally limit each team to its own namespaces. The UI then shows who is signed in, opens on a namespace they can see, and offers to sign in again when their session ends.
+Both are off by default. There are two ways to sign users in, and either can limit each team to its own namespaces:
+
+- **[Built-in sign-in](#built-in-sign-in):** KubeLynx talks to your OpenID Connect provider itself. Choose this if you have no login proxy.
+- **[A login proxy](#a-login-proxy)** such as [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/): choose this if you already run one. It needs a NetworkPolicy.
+
+The UI then shows who is signed in, opens on a namespace they can see, and offers to sign in again when their session ends.
+
+### Built-in sign-in
+
+**1. Register KubeLynx with your provider** as a confidential web application, with the redirect URI `https://<your KubeLynx address>/auth/callback`. Then store its client secret:
+
+```sh
+kubectl create secret generic kubelynx-oidc -n kubelynx --from-file=client-secret=./client-secret.txt
+```
+
+**2. Turn on sign-in**, in a values file:
+
+```yaml
+auth:
+  mode: oidc
+  oidc:
+    issuerURL: https://idp.example.com   # exactly as the provider names itself
+    clientID: kubelynx
+    clientSecret:
+      existingSecret:
+        name: kubelynx-oidc
+    publicURL: https://kubelynx.example.com
+  access:
+    enabled: true          # leave out to let everyone who can sign in see everything
+    admins:
+      groups: [platform-team]
+    teams:
+      - name: payments
+        groups: [payments-devs]
+        namespaces: [payments, "payments-*"]
+```
+
+```sh
+helm upgrade kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X.Y.Z -n kubelynx \
+  --reset-then-reuse-values -f auth-values.yaml
+```
+
+**3. Let the pod out.** Until now KubeLynx only connected to Prometheus. If a NetworkPolicy or a firewall limits its outgoing traffic, also allow DNS and the identity provider's address, usually port 443. For a provider with a private certificate authority, set `auth.oidc.ca.existingConfigMap.name`.
+
+**4. Open KubeLynx at `publicURL`.** Signing in only works at that address, so a `kubectl port-forward` doesn't get in. Serve it over `https`: without that, anyone on the network path can take over a session.
+
+What to know about some providers:
+
+- **Dex:** add `groups` to `auth.oidc.scopes`.
+- **Microsoft Entra ID:**
+  - Use your own tenant's issuer, `https://login.microsoftonline.com/<tenant ID>/v2.0`, and add the `email` and `groups` claims to the app's ID token.
+  - Groups arrive as **object IDs**, so list those in the rules, not names.
+  - For someone in more than 200 groups, Entra leaves the groups out. KubeLynx logs it and treats them as being in none. [Microsoft's fix](https://learn.microsoft.com/en-us/security/zero-trust/develop/configure-tokens-group-claims-app-roles) is **Groups assigned to the application**, which counts direct members only.
+  - Give access by group, not by email: Microsoft says never to [use the `email` claim for authorization](https://learn.microsoft.com/en-us/entra/identity-platform/id-token-claims-reference). To list people one by one, set `usernameClaim: oid` and list their object IDs.
+- **Google** has [no groups claim](https://dexidp.io/docs/connectors/google/). Put Dex in between, or list people by email under `users`. Without access rules, anyone Google lets sign in to your app sees everything, so make the app internal to your organisation.
+
+To try this in the [development lab](contributing/development.md), run `make deploy-oidc`.
+
+### A login proxy
 
 **1. Point the proxy at KubeLynx.** For oauth2-proxy 7.13.0 or later, on top of your provider's settings:
 
@@ -340,6 +398,6 @@ Every value, with its default, is in the [chart values reference](../charts/kube
 
 ## Security
 
-KubeLynx needs **no Kubernetes RBAC**: it only talks to Prometheus, so the chart creates no ServiceAccount, Role or ClusterRole and mounts no API token into the pod. It also has **no sign-in by default**. Before exposing it beyond the cluster network, put it behind your ingress auth or a NetworkPolicy, or turn on [sign-in](#sign-in-and-team-access).
+KubeLynx needs **no Kubernetes RBAC**: it only talks to Prometheus (and to your identity provider, with built-in sign-in), so the chart creates no ServiceAccount, Role or ClusterRole and mounts no API token into the pod. It also has **no sign-in by default**. Before exposing it beyond the cluster network, put it behind your ingress auth or a NetworkPolicy, or turn on [sign-in](#sign-in-and-team-access).
 
 The full model is in [architecture/security.md](architecture/security.md).

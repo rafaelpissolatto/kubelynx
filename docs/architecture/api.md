@@ -90,11 +90,21 @@ Operator settings the UI needs ([ADR 0004](../adr/0004-runtime-config-endpoint.m
 
 ## `GET /api/me`
 
-The sign-in mode and who the user is: their email if the login proxy sends one, otherwise their name. `limited` means access rules leave some namespaces out, and `hasNamespaces` is `false` when they leave out all of them. With sign-in off:
+The sign-in mode and who the user is: with a login proxy, their email if it sends one, otherwise their name; with built-in sign-in, the username claim. `limited` means access rules leave some namespaces out, and `hasNamespaces` is `false` when they leave out all of them. With sign-in off:
 
 ```json
 {"mode": "none", "user": "", "limited": false, "hasNamespaces": true, "teams": []}
 ```
+
+## `/auth/`, with `auth.mode: oidc` only
+
+| Route | What it does |
+|---|---|
+| `GET /auth/login?return=/…` | Goes to the identity provider. `return` is where to land after signing in: a path on this site, otherwise it's `/` |
+| `GET /auth/callback` | Where the provider sends the user back. Starts the session, or shows a page saying what went wrong |
+| `POST /auth/logout` | Ends the KubeLynx session. `204`, or `403` from another site |
+
+In this mode a `401` from `/api/` carries `KubeLynx-Sign-In: oidc`, which tells the UI it can go to `/auth/login`.
 
 ## `GET /healthz`
 

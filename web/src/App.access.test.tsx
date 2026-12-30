@@ -4,13 +4,14 @@ import userEvent from '@testing-library/user-event'
 import 'elkjs/lib/elk-worker.js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { createFixtureServer } from '../fixtures/server'
+import { createFixtureServer, type FixtureResponse } from '../fixtures/server'
 
 // Drawing the first graph can take over the default second on a busy CI runner.
 configure({ asyncUtilTimeout: 10_000 })
 
 // The whole UI against the sign-in scenarios `npm run dev:fixtures` serves.
 let calls: string[]
+let request: (url: string, method?: string) => FixtureResponse
 
 function open(query: string) {
   window.history.replaceState(null, '', `/${query}`)
@@ -19,6 +20,7 @@ function open(query: string) {
 
 beforeEach(() => {
   localStorage.clear()
+  sessionStorage.clear()
   calls = []
   const server = createFixtureServer()
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
@@ -31,10 +33,11 @@ beforeEach(() => {
     },
   )
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
-  vi.stubGlobal('fetch', async (url: string) => {
+  request = (url, method) => server.handle({ url, method, referer: window.location.href })!
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     calls.push(url)
-    const res = server.handle({ url, referer: window.location.href })!
-    return new Response(res.body, { status: res.status, headers: { 'Content-Type': res.contentType } })
+    const res = request(url, init?.method)
+    return new Response(res.body || null, { status: res.status, headers: { 'Content-Type': res.contentType, ...res.headers } })
   })
   // jsdom has no layout, and a selected flow's label measures itself.
   Object.assign(SVGElement.prototype, { getBBox: () => ({ x: 0, y: 0, width: 0, height: 0 }) })
@@ -146,5 +149,87 @@ describe('App with sign-in', () => {
     tick()
     tick()
     expect(loads()).toBe(4)
+  })
+})
+
+// jsdom can't navigate, so these stop where the browser would.
+function watchNavigation() {
+  const went = { assign: vi.fn(), replace: vi.fn(), reload: vi.fn() }
+  const { origin, href, pathname, search, hash } = window.location
+  vi.stubGlobal('location', { origin, href, pathname, search, hash, ...went })
+  return went
+}
+
+describe("App with KubeLynx's own sign-in", () => {
+  const link = '/?fixture=oidc&namespace=shop&workload=shop/cart'
+
+  function openSignedOut() {
+    window.history.replaceState(null, '', link)
+    const went = watchNavigation()
+    render(<App />)
+    return went
+  }
+
+  async function openSignedIn() {
+    window.history.replaceState(null, '', link)
+    request('/auth/login')
+    const went = watchNavigation()
+    render(<App />)
+    await userEvent.click(await screen.findByRole('button', { name: 'Signed in as sam@example.com' }))
+    return went
+  }
+
+  it('goes to sign in, and back to the same view', async () => {
+    const { assign } = openSignedOut()
+
+    await waitFor(() => expect(assign).toHaveBeenCalledWith(`/auth/login?return=${encodeURIComponent(link)}`))
+    expect(screen.queryByRole('heading', { name: /signed/ })).not.toBeInTheDocument()
+  })
+
+  it("doesn't go round in circles when signing in doesn't last", async () => {
+    const first = openSignedOut()
+    await waitFor(() => expect(first.assign).toHaveBeenCalled())
+    cleanup()
+    const { assign } = openSignedOut()
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Sign in' }))
+    expect(screen.getByText(/didn't keep you signed in/)).toBeInTheDocument()
+    expect(assign).toHaveBeenCalledTimes(1)
+  })
+
+  it('signs out, forgets the layouts, and waits to be asked to sign in again', async () => {
+    const { replace } = await openSignedIn()
+    localStorage.setItem('kubelynx.nodePositions.shop|auto', '{}')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+    expect(calls).toContain('/auth/logout')
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/shop|sam@/)
+    cleanup()
+    const { assign } = openSignedOut()
+    expect(await screen.findByRole('heading', { name: "You've signed out" })).toBeInTheDocument()
+    expect(assign).not.toHaveBeenCalled()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(assign).toHaveBeenCalledTimes(1)
+  })
+
+  it('says so when signing out fails, and changes nothing', async () => {
+    const { replace } = await openSignedIn()
+    localStorage.setItem('kubelynx.nodePositions.shop|auto', '{}')
+    request = () => ({ status: 502, contentType: 'text/plain', body: 'no' })
+
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    expect(await screen.findByText(/you're still signed in/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeEnabled()
+    expect(localStorage.getItem('kubelynx.nodePositions.shop|auto')).toBe('{}')
+    expect(replace).not.toHaveBeenCalled()
+  })
+
+  it('has no "Sign out" behind a login proxy', async () => {
+    open('?fixture=signed-in-team')
+    await userEvent.click(await screen.findByRole('button', { name: 'Signed in as sam@example.com' }))
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
   })
 })

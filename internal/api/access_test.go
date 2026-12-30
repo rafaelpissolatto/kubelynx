@@ -471,7 +471,7 @@ func TestAccess_ProxyMode(t *testing.T) {
 		UserHeader:     access.DefaultUserHeader,
 		EmailHeader:    access.DefaultEmailHeader,
 		GroupsHeader:   access.DefaultGroupsHeader,
-	})
+	}, access.OIDCConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,5 +531,48 @@ func TestAccess_NoGateShowsNothing(t *testing.T) {
 	rec := get(api.TopologyHandler(prom, topology.DefaultProtocolClasses(), topology.DefaultPortCardinality()), "/api/topology?namespace=all", nil)
 	if g := decodeGraph(t, rec); len(g.Nodes)+len(g.Edges)+len(queries()) != 0 {
 		t.Errorf("a handler without a gate must show nothing, got %s", rec.Body)
+	}
+}
+
+// The /auth/ routes exist with auth.mode oidc only. Otherwise the UI answers,
+// as it does for any path that isn't there.
+func TestAccess_SignInRoutes(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oidcAuth, err := access.NewAuthenticator(access.ModeOIDC, access.ProxyConfig{}, access.OIDCConfig{
+		IssuerURL: "http://127.0.0.1:1", ClientID: "kubelynx", ClientSecretFile: secret, PublicURL: "http://localhost:8080",
+		Scopes: []string{"openid"}, UsernameClaim: "email", SessionLifetime: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prom, _ := clusterProm(t)
+	ui := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "the UI") })
+	for _, tc := range []struct {
+		mode string
+		auth access.Authenticator
+		want int
+	}{
+		{access.ModeNone, nil, http.StatusOK},
+		{access.ModeProxy, headerAuth{}, http.StatusOK},
+		{access.ModeOIDC, oidcAuth, http.StatusBadGateway}, // nothing listens at the issuer
+	} {
+		gate, err := access.NewGate(tc.mode, tc.auth, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app := api.NewHandler(testConfig(prom), gate, ui)
+		rec := get(app, "/auth/login", nil)
+		if rec.Code != tc.want || (rec.Body.String() == "the UI") != (tc.mode != access.ModeOIDC) {
+			t.Errorf("%s: /auth/login = %d %s", tc.mode, rec.Code, rec.Body)
+		}
+		if tc.mode != access.ModeOIDC && len(rec.Result().Cookies()) != 0 {
+			t.Errorf("%s: a cookie is set", tc.mode)
+		}
+		if rec := get(app, "/healthz", nil); rec.Code != http.StatusOK {
+			t.Errorf("%s: /healthz = %d", tc.mode, rec.Code)
+		}
 	}
 }

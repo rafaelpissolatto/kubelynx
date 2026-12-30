@@ -13,7 +13,7 @@ KubeLynx gets optional sign-in, and optional rules on top of it that limit each 
 
 This reopens the "no built-in authentication" decision in #1 (user story 18) as an opt-in. Its reasoning still holds for operators who already have ingress auth, so the default stays off and `proxy` mode works with the login proxy they have.
 
-Status: the rules (#156), `proxy` (#157) and the UI for both (#159) are built. `oidc` (#158) is not yet, nor are its parts of the UI.
+Status: built. The rules (#156), `proxy` (#157), the UI for both (#159) and `oidc` (#158).
 
 ## Decisions
 

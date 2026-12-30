@@ -88,10 +88,12 @@ import {
 import { IssuesSummary } from './components/IssuesSummary'
 import { OverviewPage } from './components/OverviewPage'
 import { UserMenu } from './components/UserMenu'
-import { AccessGate } from './components/AccessGate'
+import { AccessGate, type AccessGateReason } from './components/AccessGate'
 import {
   allowedSelection,
   checkSession,
+  goToSignIn,
+  signInHold,
   claimSavedLayouts,
   hiddenNamespacesNotice,
   NO_SIGN_IN,
@@ -337,7 +339,7 @@ function App() {
   // Null until /api/me answers. With sign-in off, the default, it is
   // NO_SIGN_IN and nothing below about sessions or access applies.
   const [me, setMe] = useState<Me | null>(null)
-  const [signedOut, setSignedOut] = useState(false)
+  const [signedOut, setSignedOut] = useState<AccessGateReason | null>(null)
   // Signed in when the page opened, and not any more: the view stays, stale.
   const [sessionEnded, setSessionEnded] = useState(false)
   const limited = me?.limited ?? false
@@ -541,7 +543,9 @@ function App() {
     checkSession().then((check) => {
       if (cancelled) return
       if (check.status === 'signed-out') {
-        setSignedOut(true)
+        const hold = check.canSignIn ? signInHold() : 'unknown-user'
+        if (hold === null) goToSignIn()
+        else setSignedOut(hold)
         return
       }
       const next = check.status === 'known' ? check.me : NO_SIGN_IN
@@ -556,6 +560,9 @@ function App() {
   // A login proxy whose session ended can answer with anything, so a failure
   // that isn't a plain 401 is checked against /api/me.
   const signInOn = me !== null && me.mode !== 'none'
+  // KubeLynx signs users in itself. Reloading gets a login proxy to do it.
+  const ownSignIn = me?.mode === 'oidc' || signedOut === 'signed-out' || signedOut === 'not-kept'
+  const signInAgain = ownSignIn ? goToSignIn : reloadPage
   const checkSignedOut = useCallback(
     async (err: unknown) => {
       if (!signInOn) return
@@ -1397,7 +1404,7 @@ function App() {
 
   function handleOverviewRetry() {
     if (sessionEnded) {
-      reloadPage()
+      signInAgain()
       return
     }
     if (overviewBlockedBy) {
@@ -1572,7 +1579,7 @@ function App() {
   }
 
   const maskedShown = state.status === 'ready' && state.graph.nodes.some((node) => node.masked)
-  const gate = signedOut ? 'signed-out' : noNamespaces ? 'no-namespaces' : null
+  const gate = signedOut ?? (noNamespaces ? 'no-namespaces' : null)
 
   return (
     <div className="app" data-theme={resolvedTheme} ref={appRef}>
@@ -1689,11 +1696,17 @@ function App() {
           />
         </div>
       </header>
-      {gate !== null && <AccessGate reason={gate} onRetry={reloadPage} />}
+      {gate !== null && (
+        <AccessGate
+          reason={gate}
+          action={ownSignIn ? 'sign-in' : 'reload'}
+          onAction={signInAgain}
+        />
+      )}
       {sessionEnded && (
         <div className="session-banner" role="alert">
           <span>Your session has ended, so this view has stopped refreshing.</span>
-          <button type="button" className="header-control" onClick={reloadPage}>
+          <button type="button" className="header-control" onClick={signInAgain}>
             Sign in again
           </button>
         </div>

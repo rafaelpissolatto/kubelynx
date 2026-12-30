@@ -27,15 +27,23 @@ The startup log's `prometheus_auth` field shows which auth mode is active.
 
 ## Sign-in required
 
-The UI says "You're not signed in". The backend log says why, as `sign-in refused reason=… remote_addr=…`:
+**With `auth.mode: proxy`**, the UI says "You're not signed in". The backend log says why, as `sign-in refused reason=… remote_addr=…`:
 
 - **the connection isn't from a trusted proxy:** `remote_addr` isn't in `auth.proxy.trustedProxies`. If it's your proxy's, add it. `127.0.0.1` is a `kubectl port-forward`, which skips the proxy: open KubeLynx through the proxy instead.
 - **the proxy sent no X-Forwarded-User header:** check the proxy's settings, and `auth.proxy.userHeader`.
 - **the request has more than one … header:** the proxy adds its header next to one the client sent. Make it replace the client's.
 
+**With `auth.mode: oidc`**, a page says what went wrong, and the log says why, as `sign-in failed reason=…`:
+
+- **asking the identity provider for its settings: …** the pod can't reach `auth.oidc.issuerURL`: check DNS, egress rules, and `auth.oidc.ca` for a private certificate authority. If it says the issuer *did not match*, copy the provider's own spelling, trailing slash included. KubeLynx tries again on the next sign-in, without a restart.
+- **the identity provider refused the code or the client secret:** the Secret holds the wrong value, or the redirect URI registered there isn't `<publicURL>/auth/callback`.
+- **this browser has no sign-in with that state:** KubeLynx was opened at another address than `auth.oidc.publicURL`, or the sign-in took more than 15 minutes.
+- **the ID token has no "email" claim:** have the provider send it, or set `auth.oidc.usernameClaim`.
+- **the user is in too many groups …**, or no teams in the user menu: see the [notes per provider](../install.md#built-in-sign-in).
+
 If someone is signed in but sees too little:
 
-- **The menu with their name** in the header shows their teams. `GET /api/me` through the proxy shows the same.
+- **The menu with their name** in the header shows their teams. `GET /api/me` shows the same. With `oidc`, a change to their groups applies after they sign out and in again.
 - **"No namespaces are assigned to you"** means no team lists them, by user or by group, and `defaultNamespaces` is empty.
 - **An "Other namespaces" box** in the graph stands for traffic to or from namespaces they have no access to.
 

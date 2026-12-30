@@ -19,7 +19,7 @@ func proxyConfig(trusted ...string) ProxyConfig {
 
 func mustProxy(t *testing.T, c ProxyConfig) Authenticator {
 	t.Helper()
-	auth, err := NewAuthenticator(ModeProxy, c)
+	auth, err := NewAuthenticator(ModeProxy, c, OIDCConfig{})
 	if err != nil {
 		t.Fatalf("NewAuthenticator: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestProxy_IgnoresLookalikes(t *testing.T) {
 }
 
 func TestNewAuthenticator(t *testing.T) {
-	if auth, err := NewAuthenticator(ModeNone, proxyConfig()); auth != nil || err != nil {
+	if auth, err := NewAuthenticator(ModeNone, proxyConfig(), OIDCConfig{}); auth != nil || err != nil {
 		t.Errorf("none = %v, %v; want no authenticator", auth, err)
 	}
 	with := func(change func(*ProxyConfig)) ProxyConfig {
@@ -120,7 +120,7 @@ func TestNewAuthenticator(t *testing.T) {
 		conf ProxyConfig
 		want string
 	}{
-		"unknown mode":         {"oidc", proxyConfig("10.0.0.5/32"), "isn't available"},
+		"unknown mode":         {"saml", proxyConfig("10.0.0.5/32"), "isn't available"},
 		"no trusted proxy":     {ModeProxy, proxyConfig(), "proxy's address"},
 		"address without mask": {ModeProxy, proxyConfig("10.0.0.5"), "must be a CIDR"},
 		"host bits set":        {ModeProxy, proxyConfig("10.0.0.5/8"), "10.0.0.0/8"},
@@ -130,7 +130,7 @@ func TestNewAuthenticator(t *testing.T) {
 		"same header twice":    {ModeProxy, with(func(c *ProxyConfig) { c.GroupsHeader = "x-forwarded-user" }), "twice"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if auth, err := NewAuthenticator(tc.mode, tc.conf); auth != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+			if auth, err := NewAuthenticator(tc.mode, tc.conf, OIDCConfig{}); auth != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("got %v, %v; want an error containing %q", auth, err, tc.want)
 			}
 		})

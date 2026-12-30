@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url'
 export interface FixtureRequest {
   // Path and query, as the browser sent them (e.g. /api/topology?namespace=shop).
   url: string
+  // GET when left out.
+  method?: string
   // The page that made the request; its ?fixture= picks the scenario.
   referer?: string
 }
@@ -16,6 +18,7 @@ export interface FixtureResponse {
   status: number
   contentType: string
   body: string
+  headers?: Record<string, string>
 }
 
 export const DEFAULT_SCENARIO = 'small'
@@ -30,6 +33,7 @@ const SCENARIO_DATA: Record<string, string | null> = {
   'istio-only': 'istio-only',
   'istio-problems': 'istio-problems',
   'session-expired': 'signed-in-team',
+  oidc: 'signed-in-team',
   'signed-in-admin': 'istio-problems',
   'signed-in-no-namespaces': 'empty',
   'signed-in-team': 'istio-problems',
@@ -188,6 +192,8 @@ export function createFixtureServer(dir: string = FIXTURES_DIR) {
   let flakyRequests = 0
   // session-expired's since the page last opened, which signs in again.
   let sessionRequests = 0
+  // oidc's: signed out until /auth/login has been visited.
+  let oidcSession = false
 
   // http.Error's bodies end with a newline.
   function text(status: number, body: string): FixtureResponse {
@@ -236,6 +242,9 @@ export function createFixtureServer(dir: string = FIXTURES_DIR) {
     if (endpoint === 'timeseries' && typeof window === 'string') return text(400, window)
 
     if (scenario === 'signed-out') return text(401, SIGN_IN_REQUIRED)
+    if (scenario === 'oidc' && !oidcSession) {
+      return { ...text(401, SIGN_IN_REQUIRED), headers: { 'KubeLynx-Sign-In': 'oidc' } }
+    }
     if (SCENARIO_DATA[scenario] === null) {
       return PROMETHEUS_ENDPOINTS.includes(endpoint) ? text(502, PROMETHEUS_ERROR) : json(mustRead(scenario, `${endpoint}.json`))
     }
@@ -275,6 +284,18 @@ export function createFixtureServer(dir: string = FIXTURES_DIR) {
   return {
     handle(req: FixtureRequest): FixtureResponse | null {
       const url = new URL(req.url, 'http://fixtures.invalid')
+      if (scenarioOf(req.referer) === 'oidc') {
+        // As internal/access/oidc_routes.go, with an identity provider that
+        // signs in everyone at once.
+        if (url.pathname === '/auth/login') {
+          oidcSession = true
+          return { status: 303, contentType: 'text/plain', body: '', headers: { Location: url.searchParams.get('return') ?? '/' } }
+        }
+        if (url.pathname === '/auth/logout' && req.method === 'POST') {
+          oidcSession = false
+          return { status: 204, contentType: 'text/plain', body: '' }
+        }
+      }
       if (!url.pathname.startsWith('/api/')) return null
       const endpoint = url.pathname.slice('/api/'.length)
       if (!ENDPOINTS.includes(endpoint)) return text(404, NOT_FOUND)

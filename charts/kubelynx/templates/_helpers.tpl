@@ -111,11 +111,12 @@ Unquoted YAML such as 1234 is a number, which the binary refuses.
 {{- end }}
 
 {{/*
-The auth values as JSON. `helm upgrade --reuse-values` from a release older
-than these values has none at all: sign-in stays off then, too.
+The auth values as JSON. `helm upgrade --reuse-values` from an older release
+has none at all, or none for oidc: sign-in stays as it was then, too.
 */}}
 {{- define "kubelynx.auth" -}}
-{{- toJson (.Values.auth | default (dict "mode" "none" "access" (dict "enabled" false) "proxy" dict)) }}
+{{- $auth := .Values.auth | default (dict "mode" "none" "access" (dict "enabled" false) "proxy" dict) }}
+{{- toJson (merge (dict "oidc" ($auth.oidc | default dict)) $auth) }}
 {{- end }}
 
 {{/*
@@ -124,10 +125,11 @@ stops the upgrade rather than crash-looping the new pod.
 */}}
 {{- define "kubelynx.checkAuth" -}}
 {{- $auth := include "kubelynx.auth" . | fromJson }}
-{{- include "kubelynx.checkKeys" (list $auth (list "mode" "proxy" "access") "auth") }}
+{{- include "kubelynx.checkKeys" (list $auth (list "mode" "proxy" "oidc" "access") "auth") }}
 {{- include "kubelynx.checkKeys" (list $auth.proxy (list "trustedProxies" "userHeader" "emailHeader" "groupsHeader") "auth.proxy") }}
-{{- if not (has $auth.mode (list "none" "proxy")) }}
-{{- fail (printf "auth.mode must be none or proxy, got %q" (toString $auth.mode)) }}
+{{- include "kubelynx.checkKeys" (list $auth.oidc (list "issuerURL" "clientID" "clientSecret" "publicURL" "scopes" "usernameClaim" "groupsClaim" "sessionLifetime" "ca") "auth.oidc") }}
+{{- if not (has $auth.mode (list "none" "proxy" "oidc")) }}
+{{- fail (printf "auth.mode must be none, proxy or oidc, got %q" (toString $auth.mode)) }}
 {{- end }}
 {{- if eq $auth.mode "proxy" }}
 {{- include "kubelynx.checkStrings" (list $auth.proxy.trustedProxies "auth.proxy.trustedProxies") }}
@@ -136,6 +138,31 @@ stops the upgrade rather than crash-looping the new pod.
 {{- end }}
 {{- if not $auth.proxy.userHeader }}
 {{- fail "auth.mode is proxy but auth.proxy.userHeader is empty" }}
+{{- end }}
+{{- end }}
+{{- if eq $auth.mode "oidc" }}
+{{- $oidc := $auth.oidc }}
+{{- range $key := list "issuerURL" "clientID" "publicURL" "usernameClaim" }}
+{{- $value := get $oidc $key }}
+{{- if or (not (kindIs "string" $value)) (not $value) }}
+{{- fail (printf "auth.mode is oidc but auth.oidc.%s is empty or not a string" $key) }}
+{{- end }}
+{{- end }}
+{{- if not (dig "existingSecret" "name" "" ($oidc.clientSecret | default dict)) }}
+{{- fail "auth.mode is oidc but auth.oidc.clientSecret.existingSecret.name is empty; create a Secret holding the client secret and name it there" }}
+{{- end }}
+{{- if not (regexMatch "^https?://[^/?#@]+" $oidc.issuerURL) }}
+{{- fail (printf "auth.oidc.issuerURL must start with https:// or http://, got %q" $oidc.issuerURL) }}
+{{- end }}
+{{- if not (regexMatch "^https?://[^/?#@]+/?$" $oidc.publicURL) }}
+{{- fail (printf "auth.oidc.publicURL must be an address without a path, such as https://kubelynx.example.com, got %q" $oidc.publicURL) }}
+{{- end }}
+{{- include "kubelynx.checkStrings" (list $oidc.scopes "auth.oidc.scopes") }}
+{{- if not (has "openid" $oidc.scopes) }}
+{{- fail "auth.oidc.scopes must include openid" }}
+{{- end }}
+{{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(s|m|h))+$" (toString $oidc.sessionLifetime)) }}
+{{- fail (printf "auth.oidc.sessionLifetime must be a Go duration such as 8h or 30m, got %q" (toString $oidc.sessionLifetime)) }}
 {{- end }}
 {{- end }}
 {{- $access := $auth.access }}

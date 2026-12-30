@@ -36,11 +36,20 @@ func main() {
 		errorWarnPercent          = flag.Float64("error-warn-percent", 1, "error percentage (5xx, failed gRPC calls and missing responses, as a share of the request rate) at or above which the UI marks an Istio HTTP/gRPC edge as a warning; served to the frontend via /api/config; must be above 0 and at most -error-critical-percent")
 		errorCriticalPercent      = flag.Float64("error-critical-percent", 5, "error percentage at or above which the UI marks an Istio HTTP/gRPC edge as critical; served to the frontend via /api/config; at most 100")
 		flowSeriesBudget          = flag.Int("flow-series-budget", 1000, "log a warning when beyla_network_flow_bytes_total holds more than this many series, the sign that the recommended Beyla cardinality profile isn't applied (see docs/operations/beyla-cardinality.md); checked at startup and every 5m, logged only when the count crosses the budget; 0 disables the check")
-		authMode                  = flag.String("auth-mode", access.ModeNone, "how users sign in: \"none\" (no sign-in: anyone who can reach KubeLynx sees everything) or \"proxy\" (a login proxy in front of KubeLynx says who the user is, in request headers)")
+		authMode                  = flag.String("auth-mode", access.ModeNone, "how users sign in: \"none\" (no sign-in: anyone who can reach KubeLynx sees everything), \"proxy\" (a login proxy in front of KubeLynx says who the user is, in request headers) or \"oidc\" (KubeLynx signs users in with an OpenID Connect identity provider)")
 		authTrustedProxies        = flag.String("auth-trusted-proxies", "", "comma-separated CIDRs the login proxy connects from, e.g. 10.0.0.5/32; required by -auth-mode proxy. Anyone who can connect from one of them can claim to be any user, so keep it narrow and pair it with a NetworkPolicy")
 		authUserHeader            = flag.String("auth-user-header", access.DefaultUserHeader, "header holding the user's name, with -auth-mode proxy")
 		authEmailHeader           = flag.String("auth-email-header", access.DefaultEmailHeader, "header holding the user's email, with -auth-mode proxy; empty to not read one")
 		authGroupsHeader          = flag.String("auth-groups-header", access.DefaultGroupsHeader, "header holding the user's groups, comma-separated, with -auth-mode proxy; empty to not read one")
+		oidcIssuerURL             = flag.String("auth-oidc-issuer-url", "", "the identity provider's issuer URL, exactly as it names itself, with -auth-mode oidc; both browsers and KubeLynx connect to it")
+		oidcClientID              = flag.String("auth-oidc-client-id", "", "client ID KubeLynx is registered under, with -auth-mode oidc")
+		oidcClientSecretFile      = flag.String("auth-oidc-client-secret-file", "", "path to a file containing the client secret (surrounding whitespace trimmed); re-read on each sign-in so rotated Kubernetes Secrets apply without a restart")
+		oidcPublicURL             = flag.String("auth-oidc-public-url", "", "address users open KubeLynx at, e.g. https://kubelynx.example.com; register <address>/auth/callback as the redirect URI")
+		oidcScopes                = flag.String("auth-oidc-scopes", access.DefaultOIDCScopes, "comma-separated scopes to ask for; Dex and some others also need \"groups\"")
+		oidcUsernameClaim         = flag.String("auth-oidc-username-claim", access.DefaultOIDCUsernameClaim, "ID token claim that names the user in access rules")
+		oidcGroupsClaim           = flag.String("auth-oidc-groups-claim", access.DefaultOIDCGroupsClaim, "ID token claim holding the user's groups; empty to not read one")
+		oidcSessionLifetime       = flag.Duration("auth-oidc-session-lifetime", access.DefaultOIDCSessionLifetime, "how long users stay signed in; a change to their groups applies at the next sign-in")
+		oidcCAFile                = flag.String("auth-oidc-ca-file", "", "path to a PEM file of certificates to trust for the identity provider, on top of the system's; read once at startup")
 		accessRulesFile           = flag.String("access-rules-file", "", "path to a JSON file saying which namespaces each team may see and who sees everything (see docs/configuration.md); needs an -auth-mode other than \"none\"; omit to leave access rules off")
 	)
 	flag.Parse()
@@ -98,13 +107,27 @@ func main() {
 		UserHeader:     *authUserHeader,
 		EmailHeader:    *authEmailHeader,
 		GroupsHeader:   *authGroupsHeader,
+	}, access.OIDCConfig{
+		IssuerURL:        *oidcIssuerURL,
+		ClientID:         *oidcClientID,
+		ClientSecretFile: *oidcClientSecretFile,
+		PublicURL:        *oidcPublicURL,
+		Scopes:           splitList(*oidcScopes),
+		UsernameClaim:    *oidcUsernameClaim,
+		GroupsClaim:      *oidcGroupsClaim,
+		SessionLifetime:  *oidcSessionLifetime,
+		CAFile:           *oidcCAFile,
 	})
 	if err != nil {
 		slog.Error("invalid sign-in configuration", "auth_mode", *authMode, "error", err)
 		os.Exit(1)
 	}
-	if *authMode == access.ModeNone && *authTrustedProxies != "" {
-		slog.Warn("trusted proxies are set but sign-in is off: anyone who can reach KubeLynx sees everything", "auth_mode", *authMode)
+	if *authMode == access.ModeNone && (*authTrustedProxies != "" || *oidcIssuerURL != "") {
+		slog.Warn("sign-in is configured but off: anyone who can reach KubeLynx sees everything", "auth_mode", *authMode)
+	}
+	if idp, ok := authenticator.(interface{ CheckProvider() }); ok {
+		// Not waited for: KubeLynx starts even when the provider is down.
+		go idp.CheckProvider()
 	}
 	gate, err := access.NewGate(*authMode, authenticator, accessRules)
 	if err != nil {
