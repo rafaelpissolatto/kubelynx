@@ -214,6 +214,26 @@ describe("App with KubeLynx's own sign-in", () => {
     expect(assign).toHaveBeenCalledTimes(1)
   })
 
+  it('forgets the layouts even when a graph arrives after signing out', async () => {
+    const answer = globalThis.fetch
+    let deliver = () => {}
+    const held = new Promise<void>((resolve) => (deliver = resolve))
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      const res = await answer(url, init)
+      if (url.startsWith('/api/topology')) await held
+      return res
+    })
+    const { replace } = await openSignedIn()
+    await userEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/'))
+
+    deliver()
+
+    // Drawn, so past the point where its layout would have been saved.
+    await screen.findByRole('heading', { name: 'cart' })
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/shop|sam@/)
+  })
+
   it('says so when signing out fails, and changes nothing', async () => {
     const { replace } = await openSignedIn()
     localStorage.setItem('kubelynx.nodePositions.shop|auto', '{}')
