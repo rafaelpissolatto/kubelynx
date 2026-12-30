@@ -1,0 +1,71 @@
+# How the software factory works on this repository. The factory reads this file
+# only from the default branch, and changes to it always need the owner.
+version: 1
+
+image:
+  go: "1.26.12"
+  node: "24"
+  helm: "3.22.0"
+
+setup:
+  - go mod download
+  - cd web && npm ci
+
+# Run one at a time, with no network. Image builds, chart docs and security
+# scans need the network, so they run only in CI.
+checks:
+  go-vet: go vet ./...
+  go-test: go test -race ./...
+  web-lint: cd web && npm run lint
+  # Three workers: the UI tests are timing-sensitive and fail on a busy machine.
+  web-test: cd web && npx vitest run --maxWorkers=3
+  web-build: cd web && npm run build
+  chart: make lint-chart
+
+ci:
+  # Job names. codeql is left out because it is skipped unless
+  # SECURITY_TAB_UPLOAD is on.
+  required: [go, web, chart, docker, suppressions, govulncheck, dependencies, sast, secrets]
+
+paths:
+  tests: ["**/*_test.go", "**/*.test.ts", "**/*.test.tsx"]
+  docs: ["docs/**", "README.md", "web/README.md"]
+  protected:
+    # Who may see what
+    - internal/access/**
+    # CI, releases, and everything they run
+    - .github/**
+    - Makefile
+    - scripts/**
+    - dev/scripts/check-chart.sh
+    - .gitleaks.toml
+    - .trivyignore.yaml
+    - osv-scanner.toml
+    # What gets shipped
+    - charts/**
+    - Dockerfile
+    - .dockerignore
+    # Dependencies
+    - go.mod
+    - go.sum
+    - web/package.json
+    - web/package-lock.json
+    # Settings that decide what the web checks catch
+    - web/.oxlintrc.json
+    - web/vite.config.ts
+    - web/tsconfig*.json
+    # Decisions and instructions for agents
+    - docs/adr/**
+    - docs/agents/**
+    - AGENTS.md
+    - CONTEXT.md
+
+release:
+  # Must match .github/scripts/next-version.sh
+  non_publishing_types: [docs, chore, ci, test, style, build]
+
+branch: "{type}/{issue}-{slug}"
+
+limits:
+  repair_rounds: 3
+  agent_minutes: 90
