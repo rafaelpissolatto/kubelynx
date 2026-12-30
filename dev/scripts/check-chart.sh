@@ -178,6 +178,76 @@ if grep -q -- '--tcp-port-allowlist-file' <<<"$WITH_PROTO" || grep -q 'kubelynx/
   fail "tcp allowlist wiring rendered with only protocol.ports set"
 fi
 
+# Sign-in and access rules: off by default, each behind its own switch.
+for needle in '--auth-' '--access-rules-file' 'access-rules'; do
+  if grep -q -- "$needle" <<<"$MANIFESTS"; then
+    fail "default render contains '$needle'; sign-in and access rules must be opt-in"
+  fi
+done
+PROXY=(--set auth.mode=proxy --set 'auth.proxy.trustedProxies={10.0.0.5/32,fd00::/8}')
+if ! WITH_PROXY=$(render "${PROXY[@]}"); then
+  fail "chart doesn't render with auth.mode=proxy"
+fi
+for arg in '--auth-mode=proxy' '"--auth-trusted-proxies=10.0.0.5/32,fd00::/8"' '"--auth-user-header=X-Forwarded-User"' \
+  '"--auth-email-header=X-Forwarded-Email"' '"--auth-groups-header=X-Forwarded-Groups"'; do
+  if ! grep -qF -- "- $arg" <<<"$WITH_PROXY"; then
+    fail "auth.mode=proxy must pass $arg"
+  fi
+done
+if grep -q 'access-rules' <<<"$WITH_PROXY"; then
+  fail "access rules rendered without auth.access.enabled"
+fi
+if ! render "${PROXY[@]}" --set auth.proxy.groupsHeader= | grep -qF -- '- "--auth-groups-header="'; then
+  fail "an empty auth.proxy.groupsHeader must reach the binary, whose own default isn't empty"
+fi
+
+TEAM='{"name":"payments","groups":["payments-devs"],"namespaces":["payments","payments-*"]}'
+RULES=("${PROXY[@]}" --set auth.access.enabled=true)
+if ! WITH_RULES=$(render "${RULES[@]}" --set 'auth.access.admins.groups={platform-team}' --set-json "auth.access.teams=[$TEAM]"); then
+  fail "chart doesn't render with access rules"
+fi
+if ! grep -q -- '- --access-rules-file=/var/run/kubelynx/access/access-rules.json$' <<<"$WITH_RULES" \
+  || ! grep -q 'mountPath: /var/run/kubelynx/access$' <<<"$WITH_RULES" \
+  || ! grep -qE '^ *path: access-rules.json$' <<<"$WITH_RULES"; then
+  fail "access rules flag and mount must point at the same file"
+fi
+# shellcheck disable=SC2016
+if ! grep -qF '  access-rules.json: "{\"admins\":{\"groups\":[\"platform-team\"],\"users\":[]},\"defaultNamespaces\":[],\"otherNamespaces\":\"mask\",\"teams\":[{\"groups\":[\"payments-devs\"],\"name\":\"payments\",\"namespaces\":[\"payments\",\"payments-*\"]}]}"' <<<"$WITH_RULES"; then
+  fail "access rules ConfigMap must hold the rules and nothing else"
+fi
+if ! grep -q 'checksum/access-rules:' <<<"$WITH_RULES"; then
+  fail "the pod must roll when the access rules change"
+fi
+if grep -qE '^ *subPath:' <<<"$WITH_RULES"; then
+  fail "access rules are mounted with subPath; use a directory mount"
+fi
+
+# Mistakes the binary would refuse at startup.
+for bad in 'auth.mode="oidc"' 'auth.mode="proxy"' 'auth.access.enabled=true' 'auth.acess={}'; do
+  if render --set-json "$bad" >/dev/null 2>&1; then
+    fail "chart accepted --set-json $bad with sign-in off"
+  fi
+done
+for bad in 'auth.proxy.userHeader=""' 'auth.proxy.trustedProxy=[]' \
+  'auth.access.otherNamespaces="hide"' 'auth.access.admins.group=["x"]' 'auth.access.admins.users="x"' \
+  'auth.access.admins.groups=[1234]' 'auth.access.defaultNamespaces=["*"]' 'auth.access.defaultNamespaces=["Demo"]' \
+  "auth.access.teams=[$TEAM,$TEAM]" 'auth.access.teams=[{"groups":["g"],"namespaces":["x"]}]' \
+  'auth.access.teams=[{"name":"a","namespaces":["x"]}]' 'auth.access.teams=[{"name":"a","groups":["g"]}]' \
+  'auth.access.teams=[{"name":"a","groups":["g"],"namespace":["x"]}]' \
+  'auth.access.teams=[{"name":"a","groups":["g"],"namespaces":["a*b"]}]'; do
+  if render "${RULES[@]}" --set-json "$bad" >/dev/null 2>&1; then
+    fail "chart accepted --set-json $bad"
+  fi
+done
+
+if render "${PROXY[@]}" --set-string auth.access.enabled=false >/dev/null 2>&1; then
+  fail "chart accepted the string \"false\", which counts as true in a template, for auth.access.enabled"
+fi
+# What `helm upgrade --reuse-values` from a chart without auth values sees.
+if ! NO_AUTH=$(render --set auth=null) || [[ "$NO_AUTH" != "$MANIFESTS" ]]; then
+  fail "without any auth values the chart must render exactly its defaults"
+fi
+
 # Auth and both port files coexist, each as its own directory mount.
 if ! WITH_ALL=$(render --set prometheus.basicAuth.username=root@example.com \
   --set prometheus.basicAuth.existingSecret.name=prom-basic-auth \
@@ -262,4 +332,4 @@ fi
 if [[ "$FAILED" == "true" ]]; then
   exit 1
 fi
-echo "PASS: chart renders one Deployment + one Service, no RBAC, and wires bearer/basic auth, the refresh interval, the namespace warn threshold and the flow series budget correctly, and only defaults the image tag on a released chart."
+echo "PASS: chart renders one Deployment + one Service, no RBAC, and wires bearer/basic auth, sign-in, access rules, the refresh interval, the namespace warn threshold and the flow series budget correctly, and only defaults the image tag on a released chart."

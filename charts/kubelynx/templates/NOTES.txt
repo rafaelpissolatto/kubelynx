@@ -1,11 +1,28 @@
+{{- $auth := include "kubelynx.auth" . | fromJson }}
+{{- if eq $auth.mode "none" -}}
 KubeLynx is starting. To open the UI:
 
   kubectl port-forward -n {{ .Release.Namespace }} svc/{{ include "kubelynx.fullname" . }} 8080:{{ .Values.service.port }}
   open http://localhost:8080
+{{- else -}}
+KubeLynx is starting. Open it through your login proxy, pointed at
+http://{{ include "kubelynx.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}. A port-forward skips the proxy, so
+it only gets "sign-in required".
+{{- end }}
 
 Querying Prometheus at {{ .Values.prometheus.url }}
 {{- if .Values.prometheus.bearerToken.existingSecret.name }} with a bearer token from Secret "{{ .Values.prometheus.bearerToken.existingSecret.name }}"{{ end }}
 {{- if .Values.prometheus.basicAuth.existingSecret.name }} with HTTP Basic auth (user "{{ .Values.prometheus.basicAuth.username }}", password from Secret "{{ .Values.prometheus.basicAuth.existingSecret.name }}"){{ end }}.
 
-KubeLynx has no authentication of its own. Before exposing it beyond the
-cluster network, put it behind your ingress auth or a NetworkPolicy.
+{{ if eq $auth.mode "none" -}}
+Sign-in is off: anyone who can reach KubeLynx sees everything. Before exposing
+it beyond the cluster network, put it behind your ingress auth or a
+NetworkPolicy, or set auth.mode.
+{{- else -}}
+Sign-in is on, through a proxy at {{ join ", " $auth.proxy.trustedProxies }}. Anyone who can connect
+from there can claim to be any user: add a NetworkPolicy that lets only the
+proxy reach KubeLynx.
+{{- if $auth.access.enabled }} Access rules are on.
+{{- else }} Access rules are off, so every signed-in user sees everything.
+{{- end }}
+{{- end }}

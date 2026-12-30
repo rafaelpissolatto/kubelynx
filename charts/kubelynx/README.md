@@ -12,13 +12,24 @@ helm install kubelynx oci://ghcr.io/rafaelpissolatto/charts/kubelynx --version X
   --set prometheus.url=http://prometheus-operated.monitoring.svc:9090
 ```
 
-See the [install guide](../../docs/install.md) for Prometheus auth, port tuning and exposing the UI.
+See the [install guide](../../docs/install.md) for Prometheus auth, sign-in and team access, port tuning and exposing the UI.
 
 ## Values
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | affinity | object | `{}` | Affinity rules. |
+| auth.access.admins.groups | list | `[]` | Identity-provider groups whose members see every namespace. |
+| auth.access.admins.users | list | `[]` | Users (name or email) who see every namespace. |
+| auth.access.defaultNamespaces | list | `[]` | Namespaces a signed-in user in no team sees. Empty means none. |
+| auth.access.enabled | bool | `false` | Limit what each signed-in user sees to the namespaces below (`--access-rules-file`). Needs an `auth.mode` other than `none`. The pod restarts when the rules change. |
+| auth.access.otherNamespaces | string | `"mask"` | What a team sees when its traffic leaves its namespaces: `mask` shows a single "Other namespaces" node, `show` the real workload names. |
+| auth.access.teams | list | `[]` | Teams and the namespaces each one sees, e.g. `[{"name": "payments", "groups": ["payments-devs"], "users": ["ana@example.com"], "namespaces": ["payments", "payments-*"]}]`. A namespace is an exact name or a prefix ending in `*`. |
+| auth.mode | string | `"none"` | How users sign in (`--auth-mode`). `none`: no sign-in, so anyone who can reach KubeLynx sees everything. `proxy`: a login proxy in front of KubeLynx, such as oauth2-proxy, says who the user is in request headers. |
+| auth.proxy.emailHeader | string | `"X-Forwarded-Email"` | Header holding the user's email (`--auth-email-header`). Set it to `""` if your proxy doesn't send one: a header the proxy leaves alone is whatever the client typed. |
+| auth.proxy.groupsHeader | string | `"X-Forwarded-Groups"` | Header holding the user's groups, comma-separated (`--auth-groups-header`). Set it to `""` if your proxy doesn't send one. |
+| auth.proxy.trustedProxies | list | `[]` | CIDRs the login proxy connects from (`--auth-trusted-proxies`), e.g. `["10.0.0.5/32"]`. Required with `auth.mode: proxy`. Anyone who can connect from one of them can claim to be any user, admins included, so also add a NetworkPolicy that lets only the proxy reach KubeLynx (docs/install.md). |
+| auth.proxy.userHeader | string | `"X-Forwarded-User"` | Header holding the user's name (`--auth-user-header`). The header defaults are what oauth2-proxy sends. |
 | cardinality.tcpPortAllowlist | object | `{}` | TCP ports that keep their own edge (`--tcp-port-allowlist-file`); other TCP ports, and UDP ports other than 53, collapse into one `multiple` edge. Only the key `tcp` is accepted, e.g. `{"tcp": ["80", "443", "8080", "5432"]}`. Empty keeps the built-in list. A set list replaces the built-in one. |
 | errorCriticalPercent | int | `5` | Error percentage at or above which the UI marks an Istio HTTP/gRPC edge as critical (`--error-critical-percent`). At most `100`. |
 | errorWarnPercent | int | `1` | Error percentage (5xx, failed gRPC calls, no response, as a share of an Istio HTTP/gRPC edge's request rate) at or above which the UI marks the edge as a warning (`--error-warn-percent`). `0 < errorWarnPercent <= errorCriticalPercent`. |

@@ -464,6 +464,55 @@ func TestAccess_MaskedNodeIsNotLookedUp(t *testing.T) {
 	}
 }
 
+func TestAccess_ProxyMode(t *testing.T) {
+	prom, _ := clusterProm(t)
+	auth, err := access.NewAuthenticator(access.ModeProxy, access.ProxyConfig{
+		TrustedProxies: []string{"10.0.0.5/32"},
+		UserHeader:     access.DefaultUserHeader,
+		EmailHeader:    access.DefaultEmailHeader,
+		GroupsHeader:   access.DefaultGroupsHeader,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	send := func(h http.Handler, target, addr, groups string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, target, nil)
+		r.RemoteAddr = addr
+		r.Header.Set("X-Forwarded-User", "7f3a")
+		r.Header.Set("X-Forwarded-Email", "ana@example.com")
+		r.Header.Set("X-Forwarded-Groups", groups)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		return rec
+	}
+	app := newApp(t, prom, auth, rulesWith("mask"))
+	const proxy, other = "10.0.0.5:4000", "10.0.0.6:4000"
+
+	want := `{"mode":"test","user":"ana@example.com","limited":true,"teams":["payments"]}`
+	if got := strings.TrimSpace(send(app, "/api/me", proxy, "everyone,payments").Body.String()); got != want {
+		t.Errorf("/api/me = %s, want %s", got, want)
+	}
+	if rec := send(app, "/api/topology?namespace=orders", proxy, "everyone,payments"); rec.Code != http.StatusForbidden {
+		t.Errorf("another team's namespace = %d, want 403", rec.Code)
+	}
+	if g := decodeGraph(t, send(app, "/api/topology?namespace=all", proxy, "platform")); len(g.Edges) != 5 {
+		t.Errorf("admin sees %d edges, want all 5", len(g.Edges))
+	}
+	rec := send(app, "/api/topology?namespace=all", other, "platform")
+	if rec.Code != http.StatusUnauthorized || strings.TrimSpace(rec.Body.String()) != "sign-in required" {
+		t.Errorf("forged admin = %d %q, want a plain 401", rec.Code, rec.Body)
+	}
+	if rec := send(app, "/healthz", other, ""); rec.Code != http.StatusOK {
+		t.Errorf("/healthz = %d, want 200 for the kubelet's probes", rec.Code)
+	}
+
+	// With sign-in off the same headers mean nothing.
+	open := `{"mode":"none","user":"","limited":false,"teams":[]}`
+	if got := strings.TrimSpace(send(newApp(t, prom, nil, ""), "/api/me", other, "platform").Body.String()); got != open {
+		t.Errorf("/api/me with sign-in off = %s, want %s", got, open)
+	}
+}
+
 type namelessAuth struct{}
 
 func (namelessAuth) Authenticate(*http.Request) (access.User, error) {

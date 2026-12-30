@@ -11,7 +11,9 @@
 {{- end }}
 {{- $tcpAllowlist := .Values.cardinality.tcpPortAllowlist }}
 {{- $protocolPorts := .Values.protocol.ports }}
-{{- $hasMounts := or $tokenSecret.name $basicAuth.existingSecret.name $tcpAllowlist $protocolPorts }}
+{{- $auth := include "kubelynx.auth" . | fromJson }}
+{{- include "kubelynx.checkAuth" . }}
+{{- $hasMounts := or $tokenSecret.name $basicAuth.existingSecret.name $tcpAllowlist $protocolPorts $auth.access.enabled }}
 {{- $refreshInterval := toString .Values.refreshInterval }}
 {{- if not (regexMatch "^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$" $refreshInterval) }}
 {{- fail (printf "refreshInterval must be a Go duration such as 15s or 1m30s, got %q" $refreshInterval) }}
@@ -47,7 +49,7 @@ spec:
       {{- include "kubelynx.selectorLabels" . | nindent 6 }}
   template:
     metadata:
-      {{- if or .Values.podAnnotations $tcpAllowlist $protocolPorts }}
+      {{- if or .Values.podAnnotations $tcpAllowlist $protocolPorts $auth.access.enabled }}
       annotations:
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
@@ -58,6 +60,9 @@ spec:
         {{- end }}
         {{- if $protocolPorts }}
         checksum/protocol: {{ include "kubelynx.protocolPortsJSON" . | sha256sum }}
+        {{- end }}
+        {{- if $auth.access.enabled }}
+        checksum/access-rules: {{ include "kubelynx.accessRulesJSON" . | sha256sum }}
         {{- end }}
       {{- end }}
       labels:
@@ -99,6 +104,18 @@ spec:
             {{- end }}
             {{- if $protocolPorts }}
             - --protocol-ports-file=/var/run/kubelynx/protocol/ports.json
+            {{- end }}
+            {{- if ne $auth.mode "none" }}
+            - --auth-mode={{ $auth.mode }}
+            {{- end }}
+            {{- if eq $auth.mode "proxy" }}
+            - {{ printf "--auth-trusted-proxies=%s" (join "," $auth.proxy.trustedProxies) | quote }}
+            - {{ printf "--auth-user-header=%s" $auth.proxy.userHeader | quote }}
+            - {{ printf "--auth-email-header=%s" ($auth.proxy.emailHeader | default "") | quote }}
+            - {{ printf "--auth-groups-header=%s" ($auth.proxy.groupsHeader | default "") | quote }}
+            {{- end }}
+            {{- if $auth.access.enabled }}
+            - --access-rules-file=/var/run/kubelynx/access/access-rules.json
             {{- end }}
             {{- with .Values.extraArgs }}
             {{- toYaml . | nindent 12 }}
@@ -143,6 +160,11 @@ spec:
               mountPath: /var/run/kubelynx/protocol
               readOnly: true
             {{- end }}
+            {{- if $auth.access.enabled }}
+            - name: access-rules
+              mountPath: /var/run/kubelynx/access
+              readOnly: true
+            {{- end }}
           {{- end }}
       {{- if $hasMounts }}
       volumes:
@@ -177,6 +199,14 @@ spec:
             items:
               - key: ports.json
                 path: ports.json
+        {{- end }}
+        {{- if $auth.access.enabled }}
+        - name: access-rules
+          configMap:
+            name: {{ include "kubelynx.fullname" . }}-access-rules
+            items:
+              - key: access-rules.json
+                path: access-rules.json
         {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}

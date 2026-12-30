@@ -4,18 +4,36 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/rafaelpissolatto/kubelynx/internal/topology"
 )
 
-// ModeNone is the default sign-in mode: nobody signs in.
-const ModeNone = "none"
+// The sign-in modes.
+const (
+	// ModeNone is the default: nobody signs in.
+	ModeNone = "none"
+	// ModeProxy trusts the headers a login proxy in front of KubeLynx sends.
+	ModeProxy = "proxy"
+)
 
 // User is who a sign-in mode says is making a request.
 type User struct {
-	Name   string
+	Name string
+	// Email is empty when the sign-in mode doesn't know it. Rules match it
+	// like Name.
+	Email  string
 	Groups []string
+}
+
+// display is how the user is shown and logged. Name can be an opaque ID, so
+// the email goes first.
+func (u User) display() string {
+	if u.Email != "" {
+		return u.Email
+	}
+	return u.Name
 }
 
 // Authenticator is a sign-in mode: it finds the user behind a request, or
@@ -31,6 +49,23 @@ type Identity struct {
 	User  string
 	Teams []string
 	Scope topology.Scope
+}
+
+// NewAuthenticator returns the Authenticator for a sign-in mode, nil for
+// ModeNone. proxy is only used by ModeProxy.
+func NewAuthenticator(mode string, proxy ProxyConfig) (Authenticator, error) {
+	switch mode {
+	case ModeNone:
+		return nil, nil
+	case ModeProxy:
+		auth, err := newProxyAuth(proxy)
+		if err != nil {
+			return nil, err
+		}
+		return auth, nil
+	default:
+		return nil, fmt.Errorf("sign-in mode %q isn't available (valid: %s, %s)", mode, ModeNone, ModeProxy)
+	}
 }
 
 type identityKey struct{}
@@ -58,7 +93,7 @@ type Gate struct {
 // is ModeNone; rules is nil when access rules are off.
 func NewGate(mode string, auth Authenticator, rules *Rules) (*Gate, error) {
 	if (mode == ModeNone) != (auth == nil) {
-		return nil, fmt.Errorf("sign-in mode %q isn't available (valid: %s)", mode, ModeNone)
+		return nil, fmt.Errorf("sign-in mode %q and its authenticator don't match", mode)
 	}
 	if rules != nil && auth == nil {
 		return nil, errors.New("access rules need a sign-in mode: without one there is no user to apply them to")
@@ -75,11 +110,17 @@ func (g *Gate) Wrap(next http.Handler) http.Handler {
 			// Responses now depend on the user, so nothing may store them.
 			w.Header().Set("Cache-Control", "no-store")
 			user, err := g.auth.Authenticate(r)
-			if err != nil || user.Name == "" {
+			if err == nil && user.Name == "" {
+				err = errors.New("no user name")
+			}
+			if err != nil {
+				// The client only learns that it isn't signed in; the reason
+				// is for whoever set up the sign-in.
+				slog.WarnContext(r.Context(), "sign-in refused", "reason", err, "remote_addr", r.RemoteAddr)
 				http.Error(w, "sign-in required", http.StatusUnauthorized)
 				return
 			}
-			id.User = user.Name
+			id.User = user.display()
 			if g.rules != nil {
 				id.Scope, id.Teams = g.rules.resolve(user)
 			}

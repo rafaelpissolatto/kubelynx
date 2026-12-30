@@ -24,7 +24,8 @@ const (
 	OthersShow = "show"
 )
 
-// Members lists who a rule applies to: a user matches by name or by any group.
+// Members lists who a rule applies to: a user matches by
+// name, by email or by any group.
 type Members struct {
 	Groups []string `json:"groups"`
 	Users  []string `json:"users"`
@@ -32,6 +33,7 @@ type Members struct {
 
 func (m Members) match(u User) bool {
 	return slices.Contains(m.Users, u.Name) ||
+		(u.Email != "" && slices.Contains(m.Users, u.Email)) ||
 		slices.ContainsFunc(u.Groups, func(g string) bool { return slices.Contains(m.Groups, g) })
 }
 

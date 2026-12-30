@@ -25,13 +25,13 @@ How a Flow's requests ended, summed per outcome class from Istio's `istio_reques
 _Avoid_: showing raw response codes per edge; "failure rate" for 4xx.
 
 **Team**:
-A named entry in the access rules that gives the users and identity-provider groups it lists a set of namespaces to see. It exists only in KubeLynx's configuration. Someone in several Teams sees all of their namespaces combined. Decided in ADR 0007, not built yet.
+A named entry in the access rules that gives the users and identity-provider groups it lists a set of namespaces to see. It exists only in KubeLynx's configuration. Someone in several Teams sees all of their namespaces combined. See ADR 0007.
 _Avoid_: "group" for this (a group comes from the identity provider, and a Team refers to it); "tenant"; "role".
 
 **Admin**:
-A signed-in user the access rules let see every namespace, listed by user or by group. It's only about what they see: KubeLynx is read-only, so an Admin can't change anything. Decided in ADR 0007, not built yet.
+A signed-in user the access rules let see every namespace, listed by user or by group. It's only about what they see: KubeLynx is read-only, so an Admin can't change anything. See ADR 0007.
 _Avoid_: Using it for the operator who installs and configures KubeLynx.
 
 **"Other namespaces" node**:
-The single node that stands in for every Workload outside a user's namespaces when access rules are on with `otherNamespaces: mask`. It keeps the user's Flows visible without naming who is on the other end. It's the one exception to "a node is always a Workload". Decided in ADR 0007, not built yet.
+The single node that stands in for every Workload outside a user's namespaces when access rules are on with `otherNamespaces: mask`. It keeps the user's Flows visible without naming who is on the other end. It's the one exception to "a node is always a Workload". See ADR 0007.
 _Avoid_: "external", "unknown" (the backend knows the Workload and withholds it); showing how many Workloads or namespaces it stands for.

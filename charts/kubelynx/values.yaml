@@ -87,6 +87,52 @@ protocol:
   # omit ends up with no ports. Empty keeps the built-in ports.
   ports: {}
 
+# Optional sign-in, and optional rules on top that limit each team to its own
+# namespaces (docs/configuration.md). Both are off by default, each with its
+# own switch.
+auth:
+  # -- How users sign in (`--auth-mode`). `none`: no sign-in, so anyone who can
+  # reach KubeLynx sees everything. `proxy`: a login proxy in front of
+  # KubeLynx, such as oauth2-proxy, says who the user is in request headers.
+  mode: none
+  proxy:
+    # -- CIDRs the login proxy connects from (`--auth-trusted-proxies`), e.g.
+    # `["10.0.0.5/32"]`. Required with `auth.mode: proxy`. Anyone who can
+    # connect from one of them can claim to be any user, admins included, so
+    # also add a NetworkPolicy that lets only the proxy reach KubeLynx
+    # (docs/install.md).
+    trustedProxies: []
+    # -- Header holding the user's name (`--auth-user-header`). The header
+    # defaults are what oauth2-proxy sends.
+    userHeader: X-Forwarded-User
+    # -- Header holding the user's email (`--auth-email-header`). Set it to
+    # `""` if your proxy doesn't send one: a header the proxy leaves alone is
+    # whatever the client typed.
+    emailHeader: X-Forwarded-Email
+    # -- Header holding the user's groups, comma-separated
+    # (`--auth-groups-header`). Set it to `""` if your proxy doesn't send one.
+    groupsHeader: X-Forwarded-Groups
+  access:
+    # -- Limit what each signed-in user sees to the namespaces below
+    # (`--access-rules-file`). Needs an `auth.mode` other than `none`. The
+    # pod restarts when the rules change.
+    enabled: false
+    admins:
+      # -- Identity-provider groups whose members see every namespace.
+      groups: []
+      # -- Users (name or email) who see every namespace.
+      users: []
+    # -- Teams and the namespaces each one sees, e.g. `[{"name": "payments",
+    # "groups": ["payments-devs"], "users": ["ana@example.com"],
+    # "namespaces": ["payments", "payments-*"]}]`. A namespace is an exact
+    # name or a prefix ending in `*`.
+    teams: []
+    # -- Namespaces a signed-in user in no team sees. Empty means none.
+    defaultNamespaces: []
+    # -- What a team sees when its traffic leaves its namespaces: `mask` shows
+    # a single "Other namespaces" node, `show` the real workload names.
+    otherNamespaces: mask
+
 # -- Extra flags appended to the kubelynx command line. An escape hatch for
 # flags the chart doesn't expose yet. File-based flags would also need a
 # volume the chart can't add.

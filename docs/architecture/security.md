@@ -8,11 +8,15 @@
 
 ## Who can reach KubeLynx
 
-**KubeLynx has no authentication of its own.** Anyone who can reach the Service can see your cluster's workloads and traffic, and the PromQL behind it. Keep it on the cluster network (port-forward), or put it behind your ingress auth and a NetworkPolicy before exposing it.
+**By default there is no sign-in.** Anyone who can reach the Service can see your cluster's workloads and traffic, and the PromQL behind it. Keep it on the cluster network (port-forward), or put it behind your ingress auth and a NetworkPolicy before exposing it.
 
-Sign-in and access rules are described in [ADR 0007](../adr/0007-optional-sign-in-and-namespace-access.md). The rules are built, but no sign-in mode is yet (#157, #158), so for now they can't be turned on.
+Sign-in and access rules are optional ([ADR 0007](../adr/0007-optional-sign-in-and-namespace-access.md)). Sign-in works through a login proxy today; KubeLynx signing users in itself is #158.
 
-Once a mode exists, the rules are enforced in the backend, in two places:
+**With `auth.mode: proxy`, the network decides who can be believed.** KubeLynx takes the user from request headers on connections from `trustedProxies`, so anyone who can connect from one of those addresses can claim to be an admin. A pod's address changes when it restarts, so in practice that is often the whole pod range, which means every pod in the cluster. The NetworkPolicy in the [install guide](../install.md#sign-in-and-team-access) is therefore part of the setup, and it only works if the cluster's network plugin enforces NetworkPolicies. `kubectl port-forward` arrives from `127.0.0.1`: don't trust that address unless the proxy is a sidecar.
+
+Use oauth2-proxy 7.13.0 or later. Earlier versions let clients pass underscore variants of the headers ([GHSA-vjrc-mh2v-45x6](https://osv.dev/vulnerability/GHSA-vjrc-mh2v-45x6)). KubeLynx doesn't read those variants either way.
+
+The rules are enforced in the backend, in two places:
 
 - **One gate in front of all of `/api/`** (`internal/access`) finds the user and works out their namespaces. A handler that isn't behind it sees no namespaces at all, so a mistake hides data instead of leaking it.
 - **`internal/topology` applies those namespaces twice:** in the PromQL, and again on every sample that comes back. A denied request never reaches Prometheus, and is logged with the user and the namespaces they asked for.
