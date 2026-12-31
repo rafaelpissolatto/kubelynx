@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -51,8 +52,17 @@ func main() {
 		oidcSessionLifetime       = flag.Duration("auth-oidc-session-lifetime", access.DefaultOIDCSessionLifetime, "how long users stay signed in; a change to their groups applies at the next sign-in")
 		oidcCAFile                = flag.String("auth-oidc-ca-file", "", "path to a PEM file of certificates to trust for the identity provider, on top of the system's; read once at startup")
 		accessRulesFile           = flag.String("access-rules-file", "", "path to a JSON file saying which namespaces each team may see and who sees everything (see docs/configuration.md); needs an -auth-mode other than \"none\"; omit to leave access rules off")
+		logLevel                  = flag.String("log-level", "info", "lowest level of message to log: \"debug\", \"info\", \"warn\" or \"error\"; read once at startup")
 	)
 	flag.Parse()
+
+	level, err := parseLogLevel(*logLevel)
+	if err != nil {
+		slog.Error("invalid log level; must be debug, info, warn or error", "log_level", *logLevel)
+		os.Exit(1)
+	}
+	// Changes the level of the default logger only, so the format stays as is.
+	slog.SetLogLoggerLevel(level)
 
 	// /api/config reports whole milliseconds, so anything shorter would reach
 	// the UI as 0 and be silently ignored.
@@ -167,6 +177,22 @@ func main() {
 		slog.Error("server exited", "error", err)
 		os.Exit(1)
 	}
+}
+
+// parseLogLevel parses a -log-level value. Unlike slog.Level.UnmarshalText,
+// it takes only the four names the chart accepts, not "DEBUG" or "info+2".
+func parseLogLevel(value string) (slog.Level, error) {
+	switch value {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return 0, fmt.Errorf("unknown log level %q", value)
 }
 
 // splitList splits a comma-separated flag value, dropping empty entries.

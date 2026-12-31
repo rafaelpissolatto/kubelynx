@@ -38,6 +38,10 @@
 {{- if not (regexMatch "^[0-9]+$" $flowSeriesBudget) }}
 {{- fail (printf "flowSeriesBudget must be a whole number (0 turns the check off), got %q" $flowSeriesBudget) }}
 {{- end }}
+{{- $logLevel := toString .Values.logLevel }}
+{{- if not (has $logLevel (list "debug" "info" "warn" "error")) }}
+{{- fail (printf "logLevel must be debug, info, warn or error, got %q" $logLevel) }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -94,6 +98,7 @@ spec:
             - --error-warn-percent={{ $errorWarnPercent }}
             - --error-critical-percent={{ $errorCriticalPercent }}
             - --flow-series-budget={{ $flowSeriesBudget }}
+            - --log-level={{ $logLevel }}
             {{- if $tokenSecret.name }}
             - --prometheus-bearer-token-file=/var/run/secrets/kubelynx/prometheus/token
             {{- end }}

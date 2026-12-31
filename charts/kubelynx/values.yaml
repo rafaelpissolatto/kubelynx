@@ -66,6 +66,12 @@ errorCriticalPercent: 5
 # (`--flow-series-budget`). `0` turns the check off.
 flowSeriesBudget: 1000
 
+# -- Lowest level of message KubeLynx logs (`--log-level`): `debug`, `info`,
+# `warn` or `error`. `debug` also logs the network address of requests without
+# a session. `error` hides warnings, including the one about sign-in being
+# configured but off.
+logLevel: info
+
 # Port-cardinality and protocol-filter tuning. Both are optional; leave them
 # empty to keep the binary's built-in defaults. Each one is rendered into a
 # chart-managed ConfigMap (plain, non-secret data), mounted as a directory and
