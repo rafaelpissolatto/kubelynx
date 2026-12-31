@@ -5,12 +5,19 @@ A lightweight, open-source visualization UI that renders in-cluster Kubernetes n
 ## Language
 
 **Workload**:
-The canonical identity of a node in KubeLynx's graph — a Kubernetes owner object (Deployment, ReplicaSet, DaemonSet, or StatefulSet) plus its namespace, matching exactly what Beyla's network flow metrics report (`k8s.owner.name` + `k8s.namespace`). This is what KubeLynx actually observes traffic between.
-_Avoid_: Service — see below, a distinct and currently unobserved concept.
+What a node in KubeLynx's graph stands for, unless it has another `kind` — a Kubernetes owner object (Deployment, ReplicaSet, DaemonSet, or StatefulSet) plus its namespace, matching exactly what Beyla's network flow metrics report (`k8s.owner.name` + `k8s.namespace`). This is what KubeLynx actually observes traffic between.
+_Avoid_: Service — see below, a distinct concept.
 
 **Service**:
-The Kubernetes API object (`Service`) that provides stable networking/load-balancing in front of a workload. Beyla's network flow metrics don't report Service identity at all — no Service name, no ClusterIP. Istio does (`destination_service_name`), and KubeLynx uses it for one thing only: to find the Workloads behind the Service when a request was rejected before a backend was picked (issue #130). The UI and docs must never label a graph node "Service"; a node is always a Workload, with one exception: the "Other namespaces" node below.
-_Avoid_: Using this term for anything KubeLynx renders — reserve it strictly for the K8s API object, which is out of scope for the graph as a node (#92 tracks whether it should become one).
+The Kubernetes API object that gives Workloads a stable address. With the Istio source, it can be drawn between callers and Workloads, and requests that no Workload took end at it. A Flow still runs from Workload to Workload, and names the Services it went through. Beyla names a Service only on traffic captured before NAT, without linking it to a Workload, so its graph has no Service nodes. See ADR 0009 (not built yet: until then every node is a Workload or the "Other namespaces" node).
+_Avoid_: "service" for a Workload; showing a Service without its `svc/` prefix.
+
+**External host**:
+A host outside the cluster that an Istio ServiceEntry declares. It is a node only with the Istio source, in the ServiceEntry's namespace. Hosts nobody declared aren't shown, because Istio doesn't name them. See ADR 0009 (not built yet).
+_Avoid_: "external" for the "Other namespaces" node; "egress" for the node.
+
+**Hop**:
+One drawn line of a Flow that goes through a Service: caller to Service, or Service to Workload. Several Flows can share one. It is never counted as a Flow. See ADR 0009 (not built yet).
 
 **Flow security** (mTLS status):
 Whether a Flow's traffic was mutually-TLS-encrypted, as reported by Istio's `connection_security_policy` label. Only the Istio source can observe it; Beyla can't, so a Beyla Flow has no security value at all (absent, not "unknown"). One of:
@@ -33,7 +40,7 @@ A signed-in user the access rules let see every namespace, listed by user or by 
 _Avoid_: Using it for the operator who installs and configures KubeLynx.
 
 **"Other namespaces" node**:
-The single node that stands in for every Workload outside a user's namespaces when access rules are on with `otherNamespaces: mask`. It keeps the user's Flows visible without naming who is on the other end. It's the one exception to "a node is always a Workload". See ADR 0007.
+The single node that stands in for every Workload outside a user's namespaces when access rules are on with `otherNamespaces: mask`. It keeps the user's Flows visible without naming who is on the other end. Like a Service or an External host, it isn't a Workload. See ADR 0007.
 _Avoid_: "external", "unknown" (the backend knows the Workload and withholds it); showing how many Workloads or namespaces it stands for.
 
 **Past view**:
