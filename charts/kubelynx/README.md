@@ -50,6 +50,7 @@ See the [install guide](../../docs/install.md) for Prometheus auth, sign-in and 
 | image.repository | string | `"ghcr.io/rafaelpissolatto/kubelynx"` | Image repository. |
 | image.tag | string | `""` | Image tag. Defaults to the chart's appVersion, i.e. the image released with this chart. Required when installing from a source checkout, whose chart is unreleased (appVersion 0.0.0-dev). |
 | imagePullSecrets | list | `[]` | Pull secrets for a private registry. |
+| logLevel | string | `"info"` | Lowest level of message KubeLynx logs (`--log-level`): `debug`, `info`, `warn` or `error`. `debug` also logs the network address of requests without a session. `error` hides warnings, including the one about sign-in being configured but off. |
 | namespaceWarnThreshold | int | `6` | When the UI's namespace picker shows a non-blocking "large graphs may render slowly" warning (`--namespace-warn-threshold`): once at least this many namespaces from different prefix groups are selected (the group is the part before the first `-`, so `team-a-dev` and `team-b-prod` are one group), or "All namespaces" on a cluster with at least this many. `0` turns the warning off. Selections are never capped. |
 | nodeSelector | object | `{}` | Node selector. |
 | podAnnotations | object | `{}` | Extra pod annotations. |

@@ -18,9 +18,5 @@ The lookup runs after the flow query, because its namespaces come from the flow 
 Behind Thanos or another multi-cluster setup, `max by (namespace, owner_name, owner_kind)` merges workloads with the same name from different clusters. Different kinds then conflict and the kind goes empty. The flow queries (Beyla and Istio) ignore `cluster` too, so this is one instance of a project-wide gap.
 **Revisit when:** multi-cluster support is designed; it should cover flows and kinds together.
 
-### No log-level flag
-`fillOwnerKinds` logs `owner-kind lookup matched no workload` at debug level, for the `honor_labels` case. KubeLynx has no `-log-level` flag, so slog stays at info and nobody can see that message.
-**Revisit when:** the next debug-only diagnostic is added, or someone has trouble finding a missing-kind problem. A `-log-level` flag plus a chart value would fix it.
-
 ### Empty namespace in the lookup regex
 A node with an empty `Namespace` would add an empty alternative to the lookup's regex (`a||b`). It can't happen today, because both sources' `mapSample` drop samples without a namespace. It's noted here in case a future source maps nodes differently.

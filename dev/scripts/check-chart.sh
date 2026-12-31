@@ -324,7 +324,8 @@ for bad in 'prometheus.url=' 'refreshInterval=abc' 'refreshInterval=30' \
   'namespaceWarnThreshold=-1' 'namespaceWarnThreshold=abc' 'namespaceWarnThreshold=1.5' \
   'flowSeriesBudget=-1' 'flowSeriesBudget=abc' 'flowSeriesBudget=1.5' \
   'errorWarnPercent=0' 'errorWarnPercent=-1' 'errorWarnPercent=abc' 'errorWarnPercent=6' \
-  'errorCriticalPercent=101' 'errorCriticalPercent=abc'; do
+  'errorCriticalPercent=101' 'errorCriticalPercent=abc' \
+  'logLevel=trace' 'logLevel=DEBUG' 'logLevel='; do
   if render --set "$bad" >/dev/null 2>&1; then
     fail "chart accepted --set $bad"
   fi
@@ -350,6 +351,12 @@ if ! grep -q -- '- --flow-series-budget=1000$' <<<"$MANIFESTS"; then
 fi
 if ! render --set flowSeriesBudget=0 | grep -q -- '- --flow-series-budget=0$'; then
   fail "flowSeriesBudget=0 (check off) must render --flow-series-budget=0"
+fi
+if ! grep -q -- '- --log-level=info$' <<<"$MANIFESTS"; then
+  fail "default render must pass --log-level=info"
+fi
+if ! render --set logLevel=debug | grep -q -- '- --log-level=debug$'; then
+  fail "logLevel=debug must render --log-level=debug"
 fi
 
 # Image: an unreleased chart must not fall back to a published image, which
@@ -377,4 +384,4 @@ fi
 if [[ "$FAILED" == "true" ]]; then
   exit 1
 fi
-echo "PASS: chart renders one Deployment + one Service, no RBAC, and wires bearer/basic auth, sign-in, access rules, the refresh interval, the namespace warn threshold and the flow series budget correctly, and only defaults the image tag on a released chart."
+echo "PASS: chart renders one Deployment + one Service, no RBAC, and wires bearer/basic auth, sign-in, access rules, the refresh interval, the namespace warn threshold, the flow series budget and the log level correctly, and only defaults the image tag on a released chart."
