@@ -29,7 +29,7 @@ Status: accepted once merged (#127). Nothing is built yet.
    | **vanished** | traffic | no traffic |
    | **changed** | traffic | at least 3 times the rate, or at most a third |
 
-   Flows are matched on source, target, protocol and port, as `flowId` already does, so with Beyla a Workload that moves from port 8080 to 9090 shows one vanished and one new Flow. Ports that fold into `multiple`, and Istio Flows, which have no port, show no such move. Workloads get no class of their own.
+   Flows are matched on source, target, protocol and port, as `flowId` already does, so with Beyla a Workload that moves from port 8080 to 9090 shows one vanished and one new Flow. Ports that fold into `multiple`, and Istio Flows, which have no port, show no such move. Workloads get no class of their own. A target can also be a Service or an external host (ADR 0009).
 
 4. **The factor for "changed" is configurable, and very quiet Flows never count as changed.** `changeFactor` (`--change-factor`) defaults to 3, must be above 1, and reaches the UI through `/api/config`, like the error thresholds. The default isn't 2 because a steady job that runs every 4 minutes falls into a 5-minute window once or twice, so its rate doubles by chance. A Flow is skipped when both rates are under 0.1 requests/s or 1 KiB/s, because there a jump is mostly chance. That minimum is fixed. New and vanished have no such minimum: one request from an unexpected caller matters.
 
@@ -37,14 +37,14 @@ Status: accepted once merged (#127). Nothing is built yet.
 
 6. **"No data" is never shown as "no traffic".** Before the start of Prometheus' retention, or while Beyla was down, the graph is empty and every Flow would look new or vanished. When a request with `at` finds no Flows, the server checks whether the source had any samples in that window, with `count_over_time` rather than the plain `count` behind `/api/sources`, which looks back 5 minutes. If there were none, it answers `404`, and the UI says there is no data for that time instead of comparing. A user with no namespaces still gets an empty graph.
 
-7. **Past queries are limited by age, and never repeat.** Every request is still an instant query over at most 5 minutes of samples, never a range query. `historyLimit` (`--history-limit`) defaults to `168h` (7 days), and `0` turns past views and comparisons off. The UI reads it from `/api/config`, to hide the control or limit the custom time. A request with `at` gives up after 10 seconds with the usual `502`.
+7. **Past queries are limited by age, and never repeat.** Every request is still an instant query over at most 5 minutes of samples, never a range query. With `services=true`, one query also reads the 5 minutes before those (ADR 0009). `historyLimit` (`--history-limit`) defaults to `168h` (7 days), and `0` turns past views and comparisons off. The UI reads it from `/api/config`, to hide the control or limit the custom time. A request with `at` gives up after 10 seconds with the usual `502`.
 
 8. **Today's access rules apply to the past too** ([ADR 0007](0007-optional-sign-in-and-namespace-access.md)). Each graph is limited and masked for the user before it leaves the server, so the browser only compares what that user may see.
 
 9. **A comparison draws the later graph, and vanished Flows with their earlier values.** Line width, labels, errors, mTLS and the issue counts all follow from that.
    - **"Hide low traffic" never hides a new, vanished or changed Flow.**
    - **"Show only problems" keeps its meaning**, so it can dim a new Flow that has no problem.
-   - **A collapsed namespace's merged edge** shows how many of its Flows are new, vanished or changed. Its summed rate gets no class, because a rise and a fall can cancel out.
+   - **A collapsed namespace's merged edge** shows how many of its Flows are new, vanished or changed. Its summed rate gets no class, because a rise and a fall can cancel out. The same goes for a hop through a Service (ADR 0009).
 
 ## In the UI
 
@@ -81,7 +81,7 @@ Not measured: Thanos, Mimir or other remote storage (cost, or support for `@`), 
 - **A Flow that just stopped takes up to 5 minutes to count as vanished**, and its rate falls gradually until then. After a deploy, wait 5 minutes before comparing.
 - **Jobs that run less often than every 5 minutes still show as new or vanished.** With a job every 10 minutes, that was half of all random pairs. Nothing marks such a Flow as periodic.
 - **A doubling isn't marked by default.** An operator who wants it sets `changeFactor: 2` and accepts more false marks.
-- **Requests a waypoint rejected are shared evenly between a Service's Workloads**, so a rollout that adds or removes one can show new, vanished or changed Flows without a change in callers.
+- **Requests a waypoint rejected are shared evenly between a Service's Workloads**, so a rollout that adds or removes one can show new, vanished or changed Flows without a change in callers. Not with `services=true`, where they end at the Service (ADR 0009).
 - **Rates in a comparison differ from the live graph**, since they average 5 minutes instead of 1. The UI has to say so.
 - **"Vanished" means no traffic was seen.** KubeLynx can't tell a deleted Workload from a quiet one.
 - **A partial gap still misleads.** If Beyla was down on one node, that node's Flows look vanished. Decision 6 only catches a source with no data at all.

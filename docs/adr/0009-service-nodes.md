@@ -2,11 +2,11 @@
 
 With the Istio source, a Kubernetes **Service** becomes a node between callers and Workloads: `client → svc/foo → foo` and `foo-canary`. Requests that no Workload took end at it. Hosts that a ServiceEntry declares become nodes too. Until now a node was always a Workload ([ADR 0002](0002-istio-telemetry-source.md)).
 
-Status: **proposed** (#92). Nothing is built. See [On acceptance](#on-acceptance) for the edits that go with it.
+Status: accepted (#92). Nothing is built yet.
 
 > **A canary split by an `HTTPRoute` still isn't drawn as a fork.** Istio reports only the Services *behind* the route. You see `client → svc/foo-stable → foo` and `client → svc/foo-next → foo-canary`, with nothing joining them. Only a Service that selects several Workloads forks.
 
-Accepting this ADR also settles three points: **All** is the default, external hosts are shown, and decision 6 is built first.
+Three points were settled with it: **All** is the default, external hosts are shown, and decision 6 is built first.
 
 ## Decisions
 
@@ -185,50 +185,13 @@ Not tested: sidecar mode, `REGISTRY_ONLY` outbound traffic, gRPC, a ServiceEntry
 - **Simpler TCP rules**, like the one in the table. It shows live traffic as 0 when an old `source` series stays behind.
 - **Services for Beyla**, from the Kubernetes API or its pre-NAT samples. Neither can say which Workload a Service sent a connection to, and the first needs new RBAC, against #59.
 
-## On acceptance
-
-Change the status above to accepted, and make these edits.
-
-**`CONTEXT.md`**
-
-- **Workload**: "The canonical identity of a node in KubeLynx's graph" becomes "What a node in KubeLynx's graph stands for, unless it has another `kind`". Its _Avoid_ line becomes "Service — see below, a distinct concept."
-- **Service**, the whole entry:
-  > The Kubernetes API object that gives Workloads a stable address. With the Istio source, it can be drawn between callers and Workloads, and requests that no Workload took end at it. A Flow still runs from Workload to Workload, and names the Services it went through. Beyla names a Service only on traffic captured before NAT, without linking it to a Workload, so its graph has no Service nodes. See ADR 0009.
-  > _Avoid_: "service" for a Workload; showing a Service without its `svc/` prefix.
-- **External host**, a new entry after Service:
-  > A host outside the cluster that an Istio ServiceEntry declares. It is a node only with the Istio source, in the ServiceEntry's namespace. Hosts nobody declared aren't shown, because Istio doesn't name them. See ADR 0009.
-  > _Avoid_: "external" for the "Other namespaces" node; "egress" for the node.
-- **Hop**, a new entry after External host:
-  > One drawn line of a Flow that goes through a Service: caller to Service, or Service to Workload. Several Flows can share one. It is never counted as a Flow. See ADR 0009.
-- **"Other namespaces" node**: "It's the one exception to 'a node is always a Workload'" becomes "Like a Service or an External host, it isn't a Workload".
-
-**`README.md`**, line 25: "never a Service" goes, and add "With Istio, the Services between them and external hosts can be shown too."
-
-**`docs/adr/0002-istio-telemetry-source.md`**
-
-- Under the title: "Status: accepted. Its Workload-only node identity is superseded for the Istio source by [ADR 0009](0009-service-nodes.md)."
-- In the consequence "Node identity stays Workload-only", add at the end: "Superseded by ADR 0009 when `services=true`."
-- In the #130 amendment, add at the end: "With `services=true` these requests end at the Service instead, and this lookup isn't used (ADR 0009)."
-- In the #130 amendment, "TCP is unchanged, because a ztunnel L4 deny never opens a connection, so there's nothing to count" is wrong. Denied connections are counted in `istio_tcp_connections_failed_total`, with flag `DENY`. Replace it with: "TCP is unchanged: a ztunnel L4 deny carries no bytes, and already names its Workload."
-
-**`docs/adr/0007-optional-sign-in-and-namespace-access.md`**: in "'A node is always a Workload' gets one exception", add at the end: "ADR 0009 adds two more, Services and external hosts."
-
-**`docs/adr/0008-past-views-and-comparison.md`**
-
-- Decision 3, after "as `flowId` already does": "A target can also be a Service or an external host (ADR 0009)."
-- Decision 7, after "never a range query": "With `services=true`, one query also reads the 5 minutes before those (ADR 0009)."
-- Decision 9, at the end: "The same goes for a hop through a Service (ADR 0009)."
-- In "Requests a waypoint rejected are shared evenly", add at the end: "Not with `services=true`, where they end at the Service (ADR 0009)."
-
-**`docs/agents/personas.md`**, UI persona: "never surface the word "Service" for a graph node" becomes "use "Service" only for a node whose `kind` is `service`".
-
-The pages under `docs/architecture/` and the code comments that cite ADR 0002 change with the code.
-
 ## Building it
 
-Four pull requests. Each needs the one before it:
+Four pull requests. Each needs the one before it. The first two are #178, then #179 and #180:
 
 1. Count each TCP connection once (decision 6).
 2. `services=true` in the API.
 3. The hops in the UI: drawing, collapse, focus and selection. The option is there, but starts at Hide.
 4. Panels, links, search, legend and fixtures, and the default becomes All.
+
+`README.md` ("never a Service"), the pages under `docs/architecture/` and the code comments that cite ADR 0002 change with the code.

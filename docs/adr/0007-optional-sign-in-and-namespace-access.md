@@ -29,7 +29,7 @@ Rules are enforced in the backend. Hiding namespaces only in the UI would leave 
 
 ## Consequences
 
-- **"A node is always a Workload" gets one exception**, the "Other namespaces" node. `CONTEXT.md` defines it.
+- **"A node is always a Workload" gets one exception**, the "Other namespaces" node. `CONTEXT.md` defines it. ADR 0009 adds two more, Services and external hosts.
 - **Masking happens before Flows are aggregated**, so rates, mTLS share and error outcomes still add up. A masked Flow carries no `query`, because its PromQL names the hidden Workload.
 - **A masked Flow still shows something:** that traffic exists, its direction, protocol, port and rate.
 - **A Team can't tell which namespace is calling it** under `mask`. It has to ask an Admin, or the operator sets `show`.
